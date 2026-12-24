@@ -1,0 +1,162 @@
+package nl.corunner.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
+import androidx.wear.compose.material3.ButtonDefaults
+import androidx.wear.compose.material3.MaterialTheme
+import androidx.wear.compose.material3.Text
+import kotlinx.coroutines.launch
+import nl.corunner.data.WorkoutHistory
+import nl.corunner.shared.Format
+import nl.corunner.shared.WorkoutSummary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val dateFormat = SimpleDateFormat("EEE d MMM HH:mm", Locale.forLanguageTag("nl-NL"))
+
+@Composable
+fun SummaryScreen(summary: WorkoutSummary, error: String?) = SummaryList(summary) { items ->
+    header("Goed gedaan!")
+    error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) } }
+    items()
+}
+
+@Composable
+fun HistoryScreen(history: WorkoutHistory, onOpen: (Long) -> Unit) {
+    var list by remember { mutableStateOf<List<WorkoutSummary>?>(null) }
+    LaunchedEffect(Unit) { list = history.load() }
+    ListScreen {
+        header("Geschiedenis")
+        val trainings = list
+        when {
+            trainings == null -> item { Text("Laden…") }
+            trainings.isEmpty() -> item { Text("Nog geen trainingen") }
+            else -> trainings.forEach { w ->
+                item {
+                    WideButton(
+                        "${Format.km(w.distanceM)} km · ${Format.duration(w.activeMs)}",
+                        dateFormat.format(Date(w.startEpochMs)) + if (w.intervals) " · interval" else "",
+                    ) { onOpen(w.startEpochMs) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun HistoryDetailScreen(history: WorkoutHistory, startEpochMs: Long, onDeleted: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var summary by remember { mutableStateOf<WorkoutSummary?>(null) }
+    var confirm by remember { mutableStateOf(false) }
+    LaunchedEffect(startEpochMs) { summary = history.find(startEpochMs) }
+    val w = summary ?: return ListScreen { item { Text("Laden…") } }
+    SummaryList(w) { items ->
+        items()
+        item {
+            WideButton(
+                if (confirm) "Zeker? Tik nogmaals" else "Verwijderen",
+                colors = ButtonDefaults.buttonColors(containerColor = StopColor, contentColor = Color.White),
+            ) {
+                if (!confirm) {
+                    confirm = true
+                } else {
+                    scope.launch {
+                        history.delete(startEpochMs)
+                        onDeleted()
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Alle cijfers van een training; tik op de route voor schermvullend. */
+@Composable
+private fun SummaryList(w: WorkoutSummary, content: ScalingLazyListScope.(items: () -> Unit) -> Unit) {
+    var fullscreen by remember { mutableStateOf(false) }
+    if (fullscreen) {
+        RouteReplay(w.route, Modifier.fillMaxSize().clickable { fullscreen = false }, durationMs = 10_000)
+        return
+    }
+    ListScreen {
+        val list = this
+        content { list.summaryItems(w) { fullscreen = true } }
+    }
+}
+
+private fun ScalingLazyListScope.summaryItems(w: WorkoutSummary, onRoute: () -> Unit) {
+    item { Text(dateFormat.format(Date(w.startEpochMs)), style = MaterialTheme.typography.bodySmall) }
+    item { Text("${Format.km(w.distanceM)} km", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
+    if (w.route.size >= 2) {
+        item {
+            RouteReplay(w.route, Modifier.fillMaxWidth(0.85f).aspectRatio(1f).clip(RoundedCornerShape(20.dp)).clickable(onClick = onRoute))
+        }
+    }
+    item { StatLine("Tijd", Format.duration(w.activeMs)) }
+    item { StatLine("Gem. tempo", "${Format.pace(w.avgPaceSecPerKm)} /km") }
+    item { StatLine("Gem. hartslag", "${w.avgHr ?: "--"}") }
+    item { StatLine("Max. hartslag", "${w.maxHr ?: "--"}") }
+    item { StatLine("Cadans", "${w.avgCadence ?: "--"} spm") }
+    item { StatLine("Calorieën", "${w.calories.toInt()} kcal") }
+    item { StatLine("Stijging", "+${w.elevationGainM.toInt()} m") }
+    item { StatLine("Stappen", "${w.steps}") }
+    if (w.splits.isNotEmpty()) {
+        header("Splits")
+        w.splits.forEach { split ->
+            item { StatLine("km ${split.km}", Format.duration(split.durationMs) + split.avgHr?.let { "  ♥$it" }.orEmpty()) }
+        }
+    }
+    val total = w.zoneMs.sum()
+    if (total > 0) {
+        header("Hartslagzones")
+        w.zoneMs.forEachIndexed { i, ms -> item { ZoneBar(i + 1, ms, ms.toFloat() / total) } }
+    }
+}
+
+@Composable
+private fun StatLine(label: String, value: String) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    horizontalArrangement = Arrangement.SpaceBetween,
+) {
+    Text(label, color = Color.LightGray, style = MaterialTheme.typography.bodyMedium)
+    Text(value, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+private fun ZoneBar(zone: Int, ms: Long, fraction: Float) = Row(
+    Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Text("Z$zone", Modifier.width(26.dp), style = MaterialTheme.typography.bodySmall)
+    Box(Modifier.weight(1f).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color.DarkGray)) {
+        Box(Modifier.fillMaxWidth(fraction.coerceIn(0.02f, 1f)).height(8.dp).background(zoneColor(zone)))
+    }
+    Text(Format.duration(ms), Modifier.width(44.dp).padding(start = 4.dp), style = MaterialTheme.typography.bodySmall)
+}

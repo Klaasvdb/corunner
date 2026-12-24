@@ -1,0 +1,14 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+.idea/
+*.iml
+*.apk
+*.jks
+*.keystore
+sleutel.properties
+__pycache__/
+
+# Van het horloge gehaald: de oude app en persoonlijke trainingen met gps-routes
+van-horloge/
