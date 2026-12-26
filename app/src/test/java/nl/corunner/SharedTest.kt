@@ -6,7 +6,9 @@ import nl.corunner.shared.HeartRateZones
 import nl.corunner.shared.IntervalPlan
 import nl.corunner.shared.PhaseType
 import nl.corunner.shared.RouteGeometry
+import nl.corunner.shared.SensorWatch
 import nl.corunner.shared.TapTempo
+import nl.corunner.shared.Totals
 import nl.corunner.shared.WorkoutSummary
 import nl.corunner.workout.SessionStatus
 import nl.corunner.workout.WorkoutState
@@ -103,5 +105,47 @@ class SharedTest {
         assertEquals(7000, s.activeMs(102_000))
         assertEquals(5000, s.copy(status = SessionStatus.PAUSED).activeMs(102_000))
         assertEquals(70.0, s.avgPaceSecPerKm(102_000)!!, 1e-9)
+    }
+
+    @Test fun `stilte leidt tot steeds zwaardere stappen`() {
+        val w = SensorWatch().apply { start(0) }
+        assertNull(w.check(14_999))
+        assertEquals(SensorWatch.Action.FLUSH, w.check(15_000))
+        assertNull(w.check(16_000))
+        assertEquals(SensorWatch.Action.REREGISTER, w.check(25_000))
+        assertEquals(SensorWatch.Action.RESTART, w.check(40_000))
+    }
+
+    @Test fun `metingen en pauze zetten de bewaking terug`() {
+        val w = SensorWatch().apply { start(0) }
+        w.check(15_000)
+        w.heard(20_000)
+        assertNull(w.check(34_000))
+        assertEquals(SensorWatch.Action.FLUSH, w.check(35_000))
+        w.rest(600_000)
+        assertNull(w.check(610_000))
+    }
+
+    @Test fun `na een vergeefse herstart wordt langer gewacht, na herstel niet meer`() {
+        val w = SensorWatch().apply { start(0) }
+        listOf(15_000L, 25_000L, 40_000L).forEach { w.check(it) }
+        w.heard(41_000)
+        assertNull(w.check(70_000))
+        assertEquals(SensorWatch.Action.FLUSH, w.check(71_000))
+        w.heard(120_000)
+        assertEquals(SensorWatch.Action.FLUSH, w.check(135_000))
+    }
+
+    @Test fun `delen van een training worden opgeteld`() {
+        val a = Totals(60_000, 100.0, 150, 5.0, 1.0, 120, 140, 160)
+        val b = Totals(180_000, 500.0, 500, 30.0, 2.0, 140, 155, null)
+        val all = a + b
+        assertEquals(240_000, all.activeMs)
+        assertEquals(600.0, all.distanceM, 0.0)
+        assertEquals(650, all.steps)
+        assertEquals(135, all.avgHr)
+        assertEquals(155, all.maxHr)
+        assertEquals(160, all.avgCadence)
+        assertEquals(b.avgHr, (Totals() + b).avgHr)
     }
 }

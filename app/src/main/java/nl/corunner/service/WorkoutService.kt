@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -19,6 +20,7 @@ import androidx.health.services.client.ExerciseUpdateCallback
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.data.Availability
 import androidx.health.services.client.data.DataType
+import androidx.health.services.client.data.BatchingMode
 import androidx.health.services.client.data.DataTypeAvailability
 import androidx.health.services.client.data.ExerciseConfig
 import androidx.health.services.client.data.ExerciseEndReason
@@ -39,9 +41,11 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.corunner.MainActivity
 import nl.corunner.R
 import nl.corunner.data.AppSettings
+import nl.corunner.data.EventLog
 import nl.corunner.data.SettingsRepository
 import nl.corunner.data.WorkoutHistory
 import nl.corunner.shared.Format
@@ -49,7 +53,10 @@ import nl.corunner.shared.HeartRateZones
 import nl.corunner.shared.IntervalPlan
 import nl.corunner.shared.PhasePosition
 import nl.corunner.shared.PhaseType
+import nl.corunner.shared.RouteGeometry
+import nl.corunner.shared.SensorWatch
 import nl.corunner.shared.Split
+import nl.corunner.shared.Totals
 import nl.corunner.shared.WorkoutSummary
 import nl.corunner.workout.GpsStatus
 import nl.corunner.workout.Haptics
@@ -72,17 +79,28 @@ class WorkoutService : LifecycleService() {
     private lateinit var haptics: Haptics
     private lateinit var voice: Voice
     private lateinit var metronome: Metronome
+    private lateinit var log: EventLog
 
     private var settings = AppSettings()
     private var plan: IntervalPlan? = null
     private var supportedTypes: Set<DataType<*, *>> = emptySet()
     private var supportsAutoPause = false
+    private var batching: Set<BatchingMode> = emptySet()
 
     private var prepareJob: Job? = null
     private var tickerJob: Job? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var cancelJob: Job? = null
     private var ended = false
+
+    // Bewaking van de metingen: [base] zijn de afgesloten delen, [part] is wat Health Services nu telt.
+    private val watch = SensorWatch()
+    private var rescueJob: Job? = null
+    private var restarting = false
+    private var base = Totals()
+    private var part = Totals()
+    private var bridgeFrom: DoubleArray? = null
+    private var bridgeFromMs = 0L
 
     /** Telt de trainingen, zodat het afsluiten van de vorige een nieuwe niet stopt. */
     private var session = 0
@@ -112,6 +130,7 @@ class WorkoutService : LifecycleService() {
         haptics = Haptics(this)
         voice = Voice(this)
         metronome = Metronome(this, haptics)
+        log = EventLog(this)
     }
 
     override fun onDestroy() {
@@ -162,6 +181,11 @@ class WorkoutService : LifecycleService() {
     private fun resetSession() {
         session++
         tickerJob?.cancel()
+        rescueJob?.cancel()
+        restarting = false
+        base = Totals()
+        part = Totals()
+        bridgeFrom = null
         ended = false
         startEpochMs = 0
         lastTickActiveMs = 0
@@ -198,6 +222,7 @@ class WorkoutService : LifecycleService() {
             val running = client.getCapabilitiesAsync().await().getExerciseTypeCapabilities(ExerciseType.RUNNING)
             supportedTypes = running.supportedDataTypes
             supportsAutoPause = running.supportsAutoPauseAndResume
+            batching = client.getCapabilitiesAsync().await().supportedBatchingModeOverrides
             client.setUpdateCallback(callback)
             if (client.getCurrentExerciseInfoAsync().await().exerciseTrackedStatus == ExerciseTrackedStatus.OTHER_APP_IN_PROGRESS) {
                 WorkoutSession.update { it.copy(error = "Andere app traint al; die stopt bij start") }
@@ -216,26 +241,34 @@ class WorkoutService : LifecycleService() {
         }
     }
 
-    private suspend fun start() {
+    private fun exerciseConfig(): ExerciseConfig {
         val types = WORKOUT_TYPES.filter {
             it in supportedTypes &&
                 (it !in HEART_RATE_TYPES || hasHeartRate()) &&
                 (it != DataType.LOCATION || hasLocation())
         }.toSet()
-        val config = ExerciseConfig.builder(ExerciseType.RUNNING)
+        return ExerciseConfig.builder(ExerciseType.RUNNING)
             .setDataTypes(types)
             .setIsAutoPauseAndResumeEnabled(settings.autoPause && supportsAutoPause)
             .setIsGpsEnabled(DataType.LOCATION in types)
+            // Ook met het scherm uit om de 5 seconden: de coach en het hartslagalarm hebben verse cijfers nodig.
+            .setBatchingModeOverrides(batching.filter { it == BatchingMode.HEART_RATE_5_SECONDS }.toSet())
             .build()
+    }
+
+    private suspend fun start() {
         try {
-            client.startExerciseAsync(config).await()
+            client.startExerciseAsync(exerciseConfig()).await()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Starten mislukt", e)
+            log.add("Starten mislukt: $e")
             WorkoutSession.update { it.copy(error = "Starten mislukt: ${e.message}") }
             return
         }
+        log.add("Start, versie ${packageManager.getPackageInfo(packageName, 0).versionName}, pakketten $batching")
+        watch.start(SystemClock.elapsedRealtime())
         startEpochMs = System.currentTimeMillis()
         WorkoutSession.update { it.copy(error = null) }
         acquireWakeLock()
@@ -251,24 +284,28 @@ class WorkoutService : LifecycleService() {
 
     private suspend fun endExercise() {
         if (startEpochMs == 0L) return cancel()
+        if (state.status == SessionStatus.ENDING) return
+        val mine = session
         WorkoutSession.update { it.copy(activeMsAtCheckpoint = it.activeMs(), status = SessionStatus.ENDING) }
-        try {
-            // Health Services stuurt hierna nog een laatste meting; die rondt de training af.
-            client.endExerciseAsync().await()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Stoppen mislukt", e)
-            finishWorkout(null)
-        }
+        rescueJob?.cancel()
+        restarting = false
+        log.add("Stop gevraagd, laatste meting ${watch.silentMs(SystemClock.elapsedRealtime()) / 1000} s geleden")
+        // Health Services stuurt hierna nog een laatste meting; die rondt de training af. Blijft die uit, dan bewaren we
+        // wat er is, zodat een training nooit in het afsluiten blijft hangen.
+        val ok = withTimeoutOrNull(END_TIMEOUT_MS) { quietly { client.endExerciseAsync().await() } } == true
+        if (ok) delay(END_TIMEOUT_MS)
+        if (mine == session) finishWorkout(null)
     }
 
     private suspend fun cancel() {
         val mine = session
         prepareJob?.cancel()
+        rescueJob?.cancel()
         ended = true
-        quietly { client.endExerciseAsync().await() }
-        quietly { client.clearUpdateCallbackAsync(callback).await() }
+        withTimeoutOrNull(END_TIMEOUT_MS) {
+            quietly { client.endExerciseAsync().await() }
+            quietly { client.clearUpdateCallbackAsync(callback).await() }
+        }
         if (mine == session) WorkoutSession.reset()
         shutdown(mine)
     }
@@ -278,6 +315,7 @@ class WorkoutService : LifecycleService() {
         ended = true
         val mine = session
         tickerJob?.cancel()
+        rescueJob?.cancel()
         metronome.stop()
         val s = state
         val summary = WorkoutSummary(
@@ -296,6 +334,7 @@ class WorkoutService : LifecycleService() {
             route = route.toList(),
         )
         WorkoutSession.update { it.copy(status = SessionStatus.ENDED, summary = summary, error = reason) }
+        log.add("Klaar: ${s.distanceM.roundToInt()} m, ${s.steps} stappen, ${summary.activeMs / 1000} s${reason?.let { ", $it" }.orEmpty()}")
         haptics.done()
         if (summary.activeMs > 0) {
             voice.say("Training klaar. ${Format.km(s.distanceM)} kilometer in ${Format.spokenDuration(summary.activeMs)}")
@@ -309,7 +348,7 @@ class WorkoutService : LifecycleService() {
                     WorkoutSession.update { it.copy(error = "Training bewaren mislukt") }
                 }
             }
-            if (mine == session) quietly { client.clearUpdateCallbackAsync(callback).await() }
+            if (mine == session) withTimeoutOrNull(END_TIMEOUT_MS) { quietly { client.clearUpdateCallbackAsync(callback).await() } }
             delay(6000) // de stem laten uitspreken
             shutdown(mine)
         }
@@ -328,7 +367,11 @@ class WorkoutService : LifecycleService() {
         override fun onExerciseUpdateReceived(update: ExerciseUpdate) {
             if (ended) return
             val info = update.exerciseStateInfo
+            heard(update)
+            // Bij een herstart hoort dit nog bij het vorige deel: wel meetellen, niet afsluiten.
+            if (restarting) return applyMetrics(update)
             if (info.state.isEnded) {
+                log.add("Health Services stopte de training: ${info.endReason}")
                 applyMetrics(update)
                 finishWorkout(
                     when (info.endReason) {
@@ -348,6 +391,8 @@ class WorkoutService : LifecycleService() {
                 info.state == ExerciseState.ENDING -> SessionStatus.ENDING
                 else -> before
             }
+            // Wie op stop drukte, blijft aan het afsluiten.
+            if (before == SessionStatus.ENDING) return applyMetrics(update)
             WorkoutSession.update { it.copy(status = now) }
             applyMetrics(update)
             if (before == SessionStatus.ACTIVE && now == SessionStatus.PAUSED) voice.say("Gepauzeerd")
@@ -376,6 +421,7 @@ class WorkoutService : LifecycleService() {
 
         override fun onRegistrationFailed(throwable: Throwable) {
             Log.e(TAG, "Callback registratie mislukt", throwable)
+            log.add("Aanmelden mislukt: $throwable")
             WorkoutSession.update { it.copy(error = "Sensoren niet beschikbaar") }
         }
     }
@@ -387,7 +433,11 @@ class WorkoutService : LifecycleService() {
         val speed = m.getData(DataType.SPEED).lastOrNull()?.value
         val cadenceStats = m.getData(DataType.STEPS_PER_MINUTE_STATS)
 
-        m.getData(DataType.LOCATION).forEach { route.add(doubleArrayOf(it.value.latitude, it.value.longitude)) }
+        m.getData(DataType.LOCATION).forEach {
+            val point = doubleArrayOf(it.value.latitude, it.value.longitude)
+            if (!restarting) bridge(point)
+            route.add(point)
+        }
         if (speed != null) {
             // Onder 0,6 m/s sta je zo goed als stil: geen tempo tonen. Anders gladstrijken.
             smoothedPace = if (speed <= 0.6) null else (1000 / speed).let { new -> smoothedPace?.let { it * 0.7 + new * 0.3 } ?: new }
@@ -397,23 +447,120 @@ class WorkoutService : LifecycleService() {
             lapHrCount++
         }
         val checkpoint = update.activeDurationCheckpoint
+        part = Totals(
+            activeMs = checkpoint?.activeDuration?.toMillis() ?: part.activeMs,
+            distanceM = m.getData(DataType.DISTANCE_TOTAL)?.total ?: part.distanceM,
+            steps = m.getData(DataType.STEPS_TOTAL)?.total ?: part.steps,
+            calories = m.getData(DataType.CALORIES_TOTAL)?.total ?: part.calories,
+            elevationGainM = m.getData(DataType.ELEVATION_GAIN_TOTAL)?.total ?: part.elevationGainM,
+            avgHr = hrStats?.average?.roundToInt() ?: part.avgHr,
+            maxHr = hrStats?.max?.roundToInt() ?: part.maxHr,
+            avgCadence = cadenceStats?.average?.toInt() ?: part.avgCadence,
+        )
+        val all = base + part
         WorkoutSession.update {
+            val clock = checkpoint != null && !restarting
             it.copy(
-                activeMsAtCheckpoint = checkpoint?.activeDuration?.toMillis() ?: it.activeMsAtCheckpoint,
-                checkpointWallMs = checkpoint?.time?.toEpochMilli() ?: it.checkpointWallMs,
+                activeMsAtCheckpoint = if (clock) all.activeMs else it.activeMsAtCheckpoint,
+                checkpointWallMs = if (clock) checkpoint.time.toEpochMilli() else it.checkpointWallMs,
                 heartRate = hr ?: it.heartRate,
-                avgHr = hrStats?.average?.roundToInt() ?: it.avgHr,
-                maxHrSeen = hrStats?.max?.roundToInt() ?: it.maxHrSeen,
-                distanceM = m.getData(DataType.DISTANCE_TOTAL)?.total ?: it.distanceM,
+                avgHr = all.avgHr,
+                maxHrSeen = all.maxHr,
+                distanceM = all.distanceM,
                 currentPaceSecPerKm = if (speed != null) smoothedPace else it.currentPaceSecPerKm,
                 cadence = m.getData(DataType.STEPS_PER_MINUTE).lastOrNull()?.value?.toInt() ?: it.cadence,
-                avgCadence = cadenceStats?.average?.toInt() ?: it.avgCadence,
-                steps = m.getData(DataType.STEPS_TOTAL)?.total ?: it.steps,
-                calories = m.getData(DataType.CALORIES_TOTAL)?.total ?: it.calories,
-                elevationGainM = m.getData(DataType.ELEVATION_GAIN_TOTAL)?.total ?: it.elevationGainM,
+                avgCadence = all.avgCadence,
+                steps = all.steps,
+                calories = all.calories,
+                elevationGainM = all.elevationGainM,
                 altitudeM = m.getData(DataType.ABSOLUTE_ELEVATION).lastOrNull()?.value ?: it.altitudeM,
             )
         }
+    }
+
+    // --- Bewaking -----------------------------------------------------------------------------------------------
+
+    /** Enkel echte metingen tellen; een bericht zonder cijfers bewijst niet dat de sensoren werken. */
+    private fun heard(update: ExerciseUpdate) {
+        val m = update.latestMetrics
+        if (m.sampleDataPoints.isEmpty() && m.intervalDataPoints.isEmpty()) return
+        val now = SystemClock.elapsedRealtime()
+        val silent = watch.silentMs(now)
+        if (silent > 15_000 && state.status == SessionStatus.ACTIVE) log.add("Weer metingen na ${silent / 1000} s")
+        watch.heard(now)
+        if (state.error == NO_DATA) WorkoutSession.update { it.copy(error = null) }
+    }
+
+    /** De metingen vielen op dit horloge al eens stil terwijl de klok doorliep (0.1). Dat mag geen training meer kosten. */
+    private fun guard() {
+        val now = SystemClock.elapsedRealtime()
+        if (state.status != SessionStatus.ACTIVE) return watch.rest(now)
+        if (rescueJob?.isActive == true || startEpochMs == 0L) return
+        val action = watch.check(now) ?: return
+        val screen = if (getSystemService(PowerManager::class.java).isInteractive) "aan" else "uit"
+        log.add("Geen metingen, stap $action, scherm $screen")
+        if (action != SensorWatch.Action.FLUSH) WorkoutSession.update { it.copy(error = NO_DATA) }
+        rescueJob = lifecycleScope.launch {
+            // Health Services kan zelf vastzitten: nergens eindeloos op wachten.
+            val done = withTimeoutOrNull(RESCUE_TIMEOUT_MS) {
+                when (action) {
+                    // Weigert Health Services, dan is de opname daar weg: niet langer wachten.
+                    SensorWatch.Action.FLUSH -> if (!quietly { client.flushAsync().await() }) reregister()
+                    SensorWatch.Action.REREGISTER -> reregister()
+                    SensorWatch.Action.RESTART -> restart()
+                }
+            }
+            if (done == null) log.add("Stap $action duurde te lang")
+            restarting = false
+        }
+    }
+
+    private suspend fun reregister() {
+        quietly { client.clearUpdateCallbackAsync(callback).await() }
+        client.setUpdateCallback(callback)
+        var tracked = -1
+        quietly { tracked = client.getCurrentExerciseInfoAsync().await().exerciseTrackedStatus }
+        log.add("Opnieuw aangemeld, status $tracked")
+        when (tracked) {
+            ExerciseTrackedStatus.OTHER_APP_IN_PROGRESS -> finishWorkout("Gestopt: een andere app startte een training")
+            ExerciseTrackedStatus.NO_EXERCISE_IN_PROGRESS -> {
+                watch.restarted(SystemClock.elapsedRealtime())
+                restart()
+            }
+            else -> quietly { client.flushAsync().await() }
+        }
+    }
+
+    /** Sluit het lopende deel af en begint een nieuw. De klok, het schema en de totalen lopen gewoon door. */
+    private suspend fun restart() {
+        restarting = true
+        val from = route.lastOrNull()
+        withTimeoutOrNull(RESTART_END_MS) {
+            quietly { client.endExerciseAsync().await() }
+            delay(1000) // de laatste meting van het vorige deel
+        }
+        client.setUpdateCallback(callback)
+        val ok = quietly { client.startExerciseAsync(exerciseConfig()).await() }
+        log.add(if (ok) "Nieuw deel begonnen" else "Nieuw deel beginnen mislukt")
+        if (!ok) return
+        val now = System.currentTimeMillis()
+        base = (base + part).copy(activeMs = state.activeMs(now))
+        part = Totals()
+        bridgeFrom = route.lastOrNull() ?: from
+        bridgeFromMs = SystemClock.elapsedRealtime() - watch.silentMs(SystemClock.elapsedRealtime())
+        WorkoutSession.update { it.copy(activeMsAtCheckpoint = base.activeMs, checkpointWallMs = now) }
+        restarting = false
+    }
+
+    /** Telt na een gat de rechte lijn mee tussen het laatste en het eerste nieuwe punt, als je dat gelopen kunt hebben. */
+    private fun bridge(point: DoubleArray) {
+        val from = bridgeFrom ?: return
+        bridgeFrom = null
+        val m = RouteGeometry.haversine(from, point)
+        val sec = (SystemClock.elapsedRealtime() - bridgeFromMs) / 1000.0
+        if (m > sec * MAX_RUN_SPEED) return
+        base = base.copy(distanceM = base.distanceM + m)
+        log.add("Gat overbrugd: ${m.roundToInt()} m")
     }
 
     // --- Vier keer per seconde --------------------------------------------------------------------------------
@@ -432,6 +579,7 @@ class WorkoutService : LifecycleService() {
             }
         }
         updateMetronome()
+        guard()
     }
 
     private fun updateInterval(plan: IntervalPlan, activeMs: Long, s: WorkoutState) {
@@ -513,13 +661,16 @@ class WorkoutService : LifecycleService() {
 
     // --- Hulpjes ----------------------------------------------------------------------------------------------
 
-    private suspend fun quietly(block: suspend () -> Unit) {
+    private suspend fun quietly(block: suspend () -> Unit): Boolean {
         try {
             block()
+            return true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(TAG, "Health Services", e)
+            log.add("Health Services: $e")
+            return false
         }
     }
 
@@ -589,6 +740,11 @@ class WorkoutService : LifecycleService() {
         private const val CHANNEL_ID = "workout"
         private const val NOTIFICATION_ID = 1
         private const val MIN_SAVED_MS = 30_000L
+        private const val END_TIMEOUT_MS = 6000L
+        private const val RESCUE_TIMEOUT_MS = 20_000L
+        private const val RESTART_END_MS = 6000L
+        private const val MAX_RUN_SPEED = 7.0
+        private const val NO_DATA = "Geen metingen, ik herstel…"
         private const val HR_ALERT_INTERVAL_MS = 30_000L
 
         private const val ACTION_PREPARE = "nl.corunner.PREPARE"

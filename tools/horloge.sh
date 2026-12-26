@@ -3,6 +3,7 @@
 #
 #   tools/horloge.sh status [IP:POORT]       welke versie staat erop
 #   tools/horloge.sh backup [IP:POORT]       geschiedenis en instellingen naar $CORUNNER/backup
+#   tools/horloge.sh logboek [IP:POORT]      wat er tijdens trainingen met de sensoren gebeurde
 #   tools/horloge.sh installeer [IP:POORT]   backup, daarna de nieuwste APK erover installeren
 #   tools/horloge.sh vervang [IP:POORT]      enkel bij een andere sleutel (0.1 -> 0.2): backup, oude app weg,
 #                                            nieuwe erop, geschiedenis en instellingen terug
@@ -12,7 +13,7 @@
 set -euo pipefail
 CORUNNER="${CORUNNER:-/mnt/user/appdata/corunner}"
 ADB_SLEUTEL="${ADB_SLEUTEL:-/mnt/user/appdata/wristfield-horloge/adb}"
-[ $# -gt 0 ] || { sed -n "2,13p" "$0"; exit 1; }
+[ $# -gt 0 ] || { sed -n "2,14p" "$0"; exit 1; }
 
 docker run --rm -i --network "${NETWERK:-host}" -e ANDROID_ADB_SERVER_PORT=5039 \
   -v "$CORUNNER":/corunner -v "$ADB_SLEUTEL":/root/.android corunner-bouw:lokaal bash -c '
@@ -56,6 +57,7 @@ docker run --rm -i --network "${NETWERK:-host}" -e ANDROID_ADB_SERVER_PORT=5039 
   case "$cmd" in
     status) a shell getprop ro.product.model; versie ;;
     backup) backup ;;
+    logboek) a exec-out run-as $PKG cat files/logboek.txt ;;
     installeer|vervang)
       [ -n "$apk" ] || fout "Nog geen APK. Eerst tools/bouw.sh"
       oud=$(a shell pm path $PKG | sed -n "s/^package://p" | tr -d "\r" | head -1 || true)
