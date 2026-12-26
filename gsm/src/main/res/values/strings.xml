@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">Corunner</string>
+    <color name="ic_launcher_background">#FF6B35</color>
+    <color name="achtergrond">#FFF8F5</color>
+    <style name="Corunner" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/achtergrond</item>
+    </style>
+</resources>

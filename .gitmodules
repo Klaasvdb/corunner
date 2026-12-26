@@ -1,0 +1,4 @@
+[submodule "haaik"]
+	path = haaik
+	url = https://github.com/Klaasvdb/haaik.git
+	branch = main

@@ -31,6 +31,7 @@ object DemoData {
             splits = (1..(distance / 1000).toInt()).map { Split(it, 320_000 + random.nextLong(-15_000, 15_000), 145 + it * 3) },
             zoneMs = listOf(60_000, 240_000, 900_000, 420_000, 60_000),
             route = route,
+            demo = true,
         )
     }
 }

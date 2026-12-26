@@ -1,10 +1,11 @@
 #!/bin/bash
 # Bouwt Corunner en draait de unittests, in een wegwerpcontainer op de Unraid-server.
 #
-#   tools/bouw.sh          tests + APK (komt in $CORUNNER/apks)
+#   tools/bouw.sh          tests + APK voor horloge (corunner-…) en gsm (gsm-…), in $CORUNNER/apks
 #   tools/bouw.sh TAKEN    andere Gradle-taken, bv. testDebugUnitTest of lintDebug
 #
-# Eenmalig vooraf: docker build -t corunner-bouw:lokaal tools/bouw-image
+# Eenmalig vooraf: git submodule update --init, en
+# docker build -t corunner-bouw:lokaal tools/bouw-image
 # De ondertekensleutel staat in $CORUNNER/sleutel. BEWAAR DIE: zonder die sleutel kan een nieuwe versie
 # niet over de oude heen geïnstalleerd worden.
 set -euo pipefail
@@ -23,16 +24,18 @@ docker run --rm --name corunner-bouw --memory 3500m --cpus 8 \
       printf "storeFile=corunner.jks\nstorePassword=%s\nkeyAlias=corunner\nkeyPassword=%s\n" "$ww" "$ww" > /corunner/sleutel/sleutel.properties
       chmod 600 /corunner/sleutel/*
     fi
-    cd /bouw && rm -rf app/src
-    tar -C /src --exclude=./app/build -cf - ./app ./gradle ./gradlew ./build.gradle.kts ./settings.gradle.kts ./gradle.properties | tar xf -
+    cd /bouw && rm -rf app/src gsm/src gedeeld/src haaik/core/src
+    tar -C /src --exclude=build -cf - ./app ./gsm ./gedeeld ./haaik/core ./gradle ./gradlew ./build.gradle.kts ./settings.gradle.kts ./gradle.properties | tar xf -
     if [ $# -gt 0 ]; then exec ./gradlew --no-daemon --console=plain "$@"; fi
-    ./gradlew --no-daemon --console=plain testDebugUnitTest assembleDebug
+    ./gradlew --no-daemon --console=plain :core:testDebugUnitTest :gedeeld:testDebugUnitTest :app:testDebugUnitTest \
+      :app:assembleDebug :gsm:assembleRelease -x :gsm:lintVitalRelease
     python3 - 2>/dev/null <<PY || true
 import glob,re
-t=[re.search(r"tests=\"(\d+)\" skipped=\"(\d+)\" failures=\"(\d+)\" errors=\"(\d+)\"",open(f).read()).groups() for f in glob.glob("/bouw/app/build/test-results/testDebugUnitTest/*.xml")]
+t=[re.search(r"tests=\"(\d+)\" skipped=\"(\d+)\" failures=\"(\d+)\" errors=\"(\d+)\"",open(f).read()).groups() for f in (glob.glob("/bouw/*/build/test-results/testDebugUnitTest/*.xml")+glob.glob("/bouw/haaik/core/build/test-results/testDebugUnitTest/*.xml"))]
 print("Tests: %d, overgeslagen: %d, mislukt: %d, fouten: %d"%tuple(sum(map(int,c)) for c in zip(*t)))
 PY
     versie=$(sed -n "s/.*versionName = \"\(.*\)\"/\1/p" app/build.gradle.kts)
-    uit=/corunner/apks/corunner-$versie-$(date +%Y%m%d-%H%M).apk
-    cp app/build/outputs/apk/debug/app-debug.apk "$uit"; echo "APK: $uit"
+    uit=$versie-$(date +%Y%m%d-%H%M).apk
+    cp app/build/outputs/apk/debug/app-debug.apk "/corunner/apks/corunner-$uit"; echo "APK: /corunner/apks/corunner-$uit"
+    cp gsm/build/outputs/apk/release/gsm-release.apk "/corunner/apks/gsm-$uit"; echo "GSM: /corunner/apks/gsm-$uit"
   ' bouw "$@"

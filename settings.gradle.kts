@@ -6,4 +6,8 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "Corunner"
-include(":app")
+include(":app", ":gsm", ":gedeeld")
+
+// De rekenkern van Haaik: kaarttegels, routezoeker, gpx en de verbinding met het horloge (git-submodule).
+include(":core")
+project(":core").projectDir = file("haaik/core")

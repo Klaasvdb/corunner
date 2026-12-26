@@ -1,0 +1,31 @@
+# De gsm-app
+
+Vier tabs, in de stijl van Haaik.
+
+| Tab | Wat |
+|---|---|
+| **Kaart** | *Mooie lus*: kies vertrek en afstand (2 tot 21 km), krijg tot drie lussen. *Zelf tekenen*: tik punten aan, de weg ertussen volgt de paden. Highlights, vier achtergrondkaarten |
+| **Routes** | Bewaarde routes met kaart, hoogteprofiel en verwachte tijd; hernoemen, omkeren, delen als gpx, gpx openen |
+| **Trainingen** | Komen vanzelf van het horloge. Kilometers per week, en per training kaart, tempo, hartslagzones en kilometertijden |
+| **Horloge** | Verbinding, kaartopslag, bronvermelding |
+
+## Routes voor lopers
+
+De routezoeker is die van Haaik ([hoe die werkt](../haaik/docs/MOOIE-ROUTES.md)), met een loopprofiel (`Taste.run`):
+
+- Trappen tellen vier keer zo zwaar: omlopen is dan meestal beter.
+- **Onverhard** of **Verhard**: een van beide, of geen als het niet uitmaakt. Je keuze wordt onthouden.
+- De verwachte tijd komt uit je laatste tien trainingen van minstens 1,5 km; tot dan 6:30 per km. Een meter klimmen telt als acht meter vlak.
+
+## Trainingen van het horloge
+
+- Na elke training zet het horloge een pakket klaar (Data Layer, over bluetooth). Het gaat vanzelf over zodra de gsm in de buurt is, ook als de app dicht is.
+- Bij het openen van **Trainingen** vraagt de gsm wat er nog ontbreekt, dus ook oudere trainingen.
+- De gsm bewaart alles, het horloge de laatste honderd. Wat je op de gsm wist, komt niet terug.
+- Horloge en gsm praten enkel met elkaar als beide APK's hetzelfde id en dezelfde sleutel hebben; `tools/bouw.sh` zorgt daarvoor.
+- Een demo-training blijft op het horloge.
+
+## Wat uit Haaik komt
+
+`haaik/` is een git-submodule; `:core` daaruit wordt mee gebouwd. De branch `corunner` bevat onze kleine aanpassingen: het loopprofiel en een instelbare naam (`Brand`).
+De schermen `MapBox`, `Discover`, `Theme` en `OfflineMaps` zijn kopieën, aangepast aan lopen. `MapBox` is op de naamgeving na gelijk gebleven, zodat verbeteringen makkelijk over te nemen zijn.

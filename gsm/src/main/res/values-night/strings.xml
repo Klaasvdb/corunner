@@ -1,0 +1,6 @@
+<resources>
+    <color name="achtergrond">#16110F</color>
+    <style name="Corunner" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/achtergrond</item>
+    </style>
+</resources>

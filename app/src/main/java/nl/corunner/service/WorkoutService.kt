@@ -48,6 +48,7 @@ import nl.corunner.data.AppSettings
 import nl.corunner.data.EventLog
 import nl.corunner.data.SettingsRepository
 import nl.corunner.data.WorkoutHistory
+import nl.corunner.link.RunLink
 import nl.corunner.shared.Format
 import nl.corunner.shared.HeartRateZones
 import nl.corunner.shared.IntervalPlan
@@ -343,6 +344,8 @@ class WorkoutService : LifecycleService() {
             if (summary.activeMs > MIN_SAVED_MS) {
                 try {
                     history.add(summary)
+                    // Staat klaar tot de gsm in de buurt is; het afsluiten wacht er niet op.
+                    launch { quietly { RunLink.send(applicationContext, summary) } }
                 } catch (e: java.io.IOException) {
                     Log.e(TAG, "Bewaren mislukt", e)
                     WorkoutSession.update { it.copy(error = "Training bewaren mislukt") }

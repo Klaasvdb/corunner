@@ -53,7 +53,7 @@ docker run --rm -i --network "${NETWERK:-host}" -e ANDROID_ADB_SERVER_PORT=5039 
     echo "Geschiedenis en instellingen teruggezet."
   }
 
-  apk=$(ls -t /corunner/apks/*.apk 2>/dev/null | head -1 || true)
+  apk=$(ls -t /corunner/apks/corunner-*.apk 2>/dev/null | head -1 || true)
   case "$cmd" in
     status) a shell getprop ro.product.model; versie ;;
     backup) backup ;;

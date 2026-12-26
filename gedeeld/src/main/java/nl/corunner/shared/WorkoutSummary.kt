@@ -20,6 +20,8 @@ data class WorkoutSummary(
     val splits: List<Split>,
     val zoneMs: List<Long>,
     val route: List<DoubleArray>,
+    /** Nep-training om de schermen te bekijken: telt nergens mee en gaat niet naar de gsm. */
+    val demo: Boolean = false,
 ) {
     val avgPaceSecPerKm: Double? get() = if (distanceM > 50) activeMs / distanceM else null
 
@@ -39,6 +41,7 @@ data class WorkoutSummary(
         })
         .put("zoneMs", JSONArray(zoneMs))
         .put("route", JSONArray().also { a -> route.forEach { a.put(JSONArray().put(it[0]).put(it[1])) } })
+        .also { if (demo) it.put("demo", true) }
 
     companion object {
         fun fromJson(o: JSONObject): WorkoutSummary {
@@ -61,6 +64,7 @@ data class WorkoutSummary(
                 },
                 zoneMs = List(zones.length()) { zones.getLong(it) },
                 route = List(route.length()) { i -> route.getJSONArray(i).let { doubleArrayOf(it.getDouble(0), it.getDouble(1)) } },
+                demo = o.optBoolean("demo"),
             )
         }
 

@@ -50,6 +50,16 @@
             android:exported="false"
             android:foregroundServiceType="health|location" />
 
+        <!-- Geeft trainingen aan de gsm als die erom vraagt; kost verder niets. -->
+        <service
+            android:name=".link.LinkService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED" />
+                <data android:host="*" android:pathPrefix="/vraag/" android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <!-- Leeg, maar nodig om de titel van het spelende nummer te mogen lezen -->
         <service
             android:name=".media.NowPlayingListener"

@@ -19,8 +19,8 @@ android {
         applicationId = "nl.corunner"
         minSdk = 30
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.2.1"
+        versionCode = 4
+        versionName = "0.3.0"
     }
     signingConfigs {
         if (!sleutel.isEmpty) create("vast") {
@@ -44,6 +44,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":gedeeld"))
+    implementation("com.google.android.gms:play-services-wearable:20.0.1")
     implementation("androidx.core:core-ktx:1.19.1")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-service:2.11.0")
