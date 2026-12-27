@@ -35,6 +35,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -81,6 +84,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import app.haaik.core.Fmt
+import app.haaik.core.Geo
 import app.haaik.core.Highlight
 import app.haaik.core.PathGraph
 import app.haaik.core.Route
@@ -89,7 +93,12 @@ import app.haaik.core.Taste
 import app.haaik.data.Net
 import app.haaik.data.RouteStore
 import app.haaik.data.attempt
+import kotlinx.coroutines.flow.filterNotNull
+import nl.corunner.gsm.LoopChoice
+import nl.corunner.gsm.LoopTask
+import nl.corunner.gsm.StartPoint
 import nl.corunner.gsm.phone
+import nl.corunner.plan.Familiar
 import java.io.IOException
 import kotlin.coroutines.resume
 import kotlin.math.roundToInt
@@ -122,7 +131,8 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
         get() = saved
         set(t) {
             saved = t
-            prefs.edit { putBoolean("bos", t.forest).putBoolean("onverhard", t.unpaved).putBoolean("water", t.water).putBoolean("highlights", t.highlights).putBoolean("verhard", t.paved) }
+            // Wat je voor een training uit het schema aanpast, is geen nieuwe gewoonte.
+            if (task == null) prefs.edit { putBoolean("bos", t.forest).putBoolean("onverhard", t.unpaved).putBoolean("water", t.water).putBoolean("highlights", t.highlights).putBoolean("verhard", t.paved) }
         }
     var busy by mutableStateOf<String?>(null)
         private set
@@ -137,6 +147,39 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
         private set
     var place by mutableStateOf<Highlight?>(null)
     private var job: Job? = null
+
+    /** De training uit het schema waarvoor je zoekt. */
+    var task by mutableStateOf<LoopTask?>(null)
+        private set
+
+    /** Een duidelijk mooiere lus op fietsafstand, als vraag. */
+    var ride by mutableStateOf<Ride?>(null)
+        private set
+    var riding by mutableStateOf(false)
+        private set
+    private var bikeJob: Job? = null
+    private var usual: Taste? = null
+
+    fun take(t: LoopTask) {
+        mode(false)
+        task = t
+        km = t.km
+        if (usual == null) usual = taste
+        // Voor snelle trainingen: harde ondergrond en geen omwegen langs bezienswaardigheden. Je eigen voorkeur blijft bewaard.
+        saved = if (t.easy) usual!! else Taste(forest = false, unpaved = false, water = false, highlights = false, run = true, paved = true)
+    }
+
+    fun drop() {
+        task = null
+        usual?.let { saved = it }
+        usual = null
+        clear()
+    }
+
+    fun start(p: StartPoint) {
+        tap(p.lat to p.lon)
+        eye.go(p.lat, p.lon, 13.5)
+    }
 
     /** Er kwam een punt bij terwijl er gerekend werd. */
     private var again = false
@@ -155,6 +198,9 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
         found = emptyList()
         error = null
         busy = null
+        bikeJob?.cancel()
+        ride = null
+        riding = false
     }
 
     fun tap(spot: Spot) {
@@ -165,6 +211,9 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
         if (!draw) {
             pins = listOf(spot)
             found = emptyList()
+            bikeJob?.cancel()
+            ride = null
+            riding = false
         } else {
             pins = pins + spot
             if (busy == null) redraw()
@@ -173,7 +222,10 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
 
     /** Dezelfde lus, andersom. */
     fun flip() {
-        found = found.mapIndexed { i, r -> if (i == chosen) r.with(r.route.reversed()) else r }
+        val old = found.getOrNull(chosen) ?: return
+        val new = old.with(old.route.reversed())
+        rides[old]?.let { rides = mapOf(new to it) }
+        found = found.mapIndexed { i, r -> if (i == chosen) new else r }
     }
 
     fun undo() {
@@ -215,6 +267,8 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
     fun search() {
         val (lat, lon) = pins.firstOrNull() ?: return
         found = emptyList()
+        bikeJob?.cancel()
+        ride = null
         remember()
         work("Zoeken…") {
             val target = km * 1000.0
@@ -222,11 +276,65 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
             places = area.highlights
             busy = "Mooiste lussen uitzoeken…"
             val out = withContext(Dispatchers.Default) {
-                area.graph.loops(lat, lon, target, taste, area.highlights, cancelled = { !isActive }) { i, n -> part = i.toFloat() / n }
+                rank(area.graph.loops(lat, lon, target, taste, area.highlights, 6, { !isActive }) { i, n -> part = i.toFloat() / n }, familiar(), target).take(3)
             }
-            if (out.isEmpty()) error = "Geen goede lus van ${km.roundToInt()} km gevonden vanaf hier. Kies een andere afstand of een plek dichter bij paden." else show(out, fit = true)
+            if (out.isEmpty()) error = "Geen goede lus van ${km.roundToInt()} km gevonden vanaf hier. Kies een andere afstand of een plek dichter bij paden." else {
+                show(out, fit = true)
+                // Bij een snelle training is vlak het belangrijkst.
+                if (task?.easy == false && found.all { it.route.line.hasElevation }) found = found.sortedBy { it.route.line.climb().first / it.route.lengthM }
+                if (task?.easy == true) lookFurther(lat, lon, target, out.maxOf { green(it) })
+            }
         }
     }
+
+    private suspend fun familiar(): Familiar {
+        val since = System.currentTimeMillis() - 60L * 86_400_000
+        return phone.trainings.load().filter { it.startEpochMs > since }.map { it.route }.let { r -> withContext(Dispatchers.Default) { Familiar(r) } }
+    }
+
+    /** Liever een lus die je de laatste twee maanden niet liep, en dicht bij de gevraagde afstand. */
+    private fun rank(all: List<ScenicRoute>, known: Familiar, target: Double) = all.sortedByDescending { r ->
+        val l = r.route.line
+        r.score - 0.5 * known.share((0 until l.size).map { doubleArrayOf(l.lat[it], l.lon[it]) }) - 2 * (kotlin.math.abs(r.route.lengthM - target) / target - 0.05).coerceAtLeast(0.0)
+    }
+
+    private fun green(r: ScenicRoute) = r.mix.forest + 0.7 * r.mix.unpaved + 0.4 * r.mix.nature + 0.4 * r.mix.water - r.mix.noise
+
+    /** Zoekt op de achtergrond of er op fietsafstand iets duidelijk mooiers is. Mislukt dat, dan merk je er niets van. */
+    private fun lookFurther(lat: Double, lon: Double, target: Double, here: Double) {
+        bikeJob = viewModelScope.launch {
+            val reach = phone.plans.load().bikeKm * 1000.0
+            if (reach <= 0 || here > ENOUGH) return@launch
+            riding = true
+            val best = attempt {
+                val area = phone.areas.load(lat, lon, minOf(reach + target * 0.25, 8000.0)) { }
+                val known = familiar()
+                withContext(Dispatchers.Default) {
+                    area.graph.startSpots(lat, lon, maxOf(1200.0, target * 0.15), reach).mapNotNull { (la, lo) ->
+                        rank(area.graph.loops(la, lo, target, taste, area.highlights, 2, { !isActive }), known, target).firstOrNull()?.let { Ride(it, Geo.distance(lat, lon, la, lo) * BIKE_DETOUR) }
+                    }.maxByOrNull { green(it.loop) }
+                }
+            }.getOrNull()
+            riding = false
+            if (best != null && green(best.loop) > here + CLEARLY) ride = best.copy(loop = best.loop.with(phone.elevation.fill(best.loop.route)))
+        }
+    }
+
+    fun answer(yes: Boolean) {
+        val r = ride
+        ride = null
+        if (!yes || r == null) return
+        found = listOf(r.loop) + found.take(2)
+        rides = mapOf(r.loop to r.bikeM.roundToInt())
+        chosen = 0
+        r.loop.route.line.let { pins = listOf(it.lat[0] to it.lon[0]) }
+        eye.fit(r.loop.route.line)
+    }
+
+    private var rides = emptyMap<ScenicRoute, Int>()
+
+    /** Hoe ver je naar de gekozen lus fietst; 0 als ze bij je vertrekpunt begint. */
+    val bikeM get() = found.getOrNull(chosen)?.let { c -> rides[c] } ?: 0
 
     fun highlightsHere() = work("Plekken zoeken…") {
         val area = phone.areas.load(eye.lat, eye.lon, 4000.0) { busy = it }
@@ -274,11 +382,19 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
     suspend fun keep(): Route? {
         val r = found.getOrNull(chosen)?.route ?: return null
         val saved = Route(RouteStore.newId(), "${r.name} · ${Fmt.dist(r.lengthM)}", r.line, r.waypoints)
+        val bike = bikeM
         phone.routes.save(saved)
         phone.saveMap(saved)
+        task?.let { t -> phone.change { it.copy(loops = it.loops + (t.session to LoopChoice(saved.id, bike))) } }
         return saved
     }
 }
+
+data class Ride(val loop: ScenicRoute, val bikeM: Double)
+
+private const val BIKE_DETOUR = 1.3
+private const val CLEARLY = 0.35
+private const val ENOUGH = 1.4
 
 /** De kaart loopt door achter de statusbalk en blijft licht, ook in het donkere thema; enkel op de luchtfoto lezen witte pictogrammen beter. */
 @Composable
@@ -294,7 +410,7 @@ fun LightBars() {
 }
 
 @Composable
-fun DiscoverScreen(openRoute: (String) -> Unit, model: DiscoverModel = viewModel()) {
+fun DiscoverScreen(openRoute: (String) -> Unit, openSession: (String) -> Unit, model: DiscoverModel = viewModel()) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current.density
@@ -317,6 +433,12 @@ fun DiscoverScreen(openRoute: (String) -> Unit, model: DiscoverModel = viewModel
 
     val base by context.phone.base.collectAsState()
     LightBars()
+    LaunchedEffect(Unit) {
+        context.phone.loop.filterNotNull().collect {
+            context.phone.loop.value = null
+            model.take(it)
+        }
+    }
 
     Box(Modifier.fillMaxSize()) {
         MapBox(
@@ -369,7 +491,17 @@ fun DiscoverScreen(openRoute: (String) -> Unit, model: DiscoverModel = viewModel
                         }
                         model.error?.let { Text(it, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error) }
                         val more = !model.draw || details
-                        if (model.found.isNotEmpty()) Results(model, more, { details = !details }) { scope.launch { model.keep()?.let { openRoute(it.id) } } } else if (model.draw) DrawPanel(model) else LoopPanel(model)
+                        if (model.found.isNotEmpty()) Results(model, more, { details = !details }) {
+                            scope.launch {
+                                val t = model.task
+                                model.keep()?.let { r ->
+                                    if (t != null) {
+                                        model.drop()
+                                        openSession(t.session)
+                                    } else openRoute(r.id)
+                                }
+                            }
+                        } else if (model.draw) DrawPanel(model) else LoopPanel(model)
                         if (model.found.isEmpty()) Soft("Zwart: veldweg, streepjes: pad, bruin: hoogtelijn. Rood: verboden of privé.", Modifier.padding(top = 6.dp))
                     }
                 }
@@ -392,14 +524,40 @@ private fun Working(model: DiscoverModel) = Column {
 
 @Composable
 private fun LoopPanel(model: DiscoverModel) = Column {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val starts by context.phone.plans.starts.collectAsState()
+    var naming by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { context.phone.plans.load() }
+    model.task?.let {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Voor ${it.title}", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+            TextButton({ model.drop() }) { Text("Los zoeken") }
+        }
+    }
+    if (starts.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
+        starts.forEach { p -> FilterChip(model.pins.firstOrNull() == p.lat to p.lon, { model.start(p) }, { Text(p.name) }) }
+    }
     Text(if (model.pins.isEmpty()) "Tik op de kaart waar je wil vertrekken" else "Lus van ${model.km.roundToInt()} km", Modifier.padding(top = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
     if (model.pins.isEmpty()) Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Soft("Of begin in het midden van de kaart.", Modifier.weight(1f))
         TextButton({ model.tap(model.eye.lat to model.eye.lon) }) { Text("Midden") }
     } else {
-        Slider(model.km, { model.km = it.roundToInt().toFloat() }, valueRange = 2f..21f, steps = 18)
+        Slider(model.km, { model.km = it.roundToInt().toFloat() }, valueRange = 2f..32f, steps = 29)
         TasteChips(model)
-        Button({ model.search() }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text("Zoek mooie routes") }
+        Button({ model.search() }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(if (model.task?.easy == false) "Zoek vlakke lussen" else "Zoek mooie routes") }
+        if (starts.none { it.lat to it.lon == model.pins.first() }) TextButton({ naming = true }) { Text("Bewaar als vertrekpunt") }
+    }
+    if (naming) {
+        var text by remember { mutableStateOf(if (starts.isEmpty()) "Thuis" else "") }
+        AlertDialog({ naming = false }, {
+            TextButton({
+                val at = model.pins.firstOrNull()
+                val name = text.trim().take(20)
+                if (at != null && name.isNotEmpty()) scope.launch { context.phone.plans.saveStarts(starts.filter { it.name != name } + StartPoint(name, at.first, at.second)) }
+                naming = false
+            }) { Text("Bewaar") }
+        }, title = { Text("Naam van het vertrekpunt") }, text = { OutlinedTextField(text, { text = it }, singleLine = true) })
     }
 }
 
@@ -425,6 +583,20 @@ private fun DrawPanel(model: DiscoverModel) = Column {
 @Composable
 private fun Results(model: DiscoverModel, more: Boolean, toggle: () -> Unit, keep: () -> Unit) = Column {
     val r = model.found.getOrNull(model.chosen) ?: return@Column
+    model.ride?.let { ride ->
+        val open = Fmt.dist(ride.bikeM)
+        Card(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+            Column(Modifier.padding(14.dp)) {
+                Text("Eerst een stukje fietsen?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text("Op ongeveer $open fietsen (${Fmt.hours((ride.bikeM / 15_000 * 3_600_000).toLong())}) ligt een mooiere lus van ${Fmt.dist(ride.loop.route.lengthM)}: ${(ride.loop.mix.forest * 100).roundToInt()}% bos en ${(ride.loop.mix.unpaved * 100).roundToInt()}% onverhard.")
+                Row(Modifier.padding(top = 6.dp), Arrangement.spacedBy(8.dp)) {
+                    Button({ model.answer(true) }) { Text("Bekijk") }
+                    TextButton({ model.answer(false) }) { Text("Nee, hier vertrekken") }
+                }
+            }
+        }
+    }
+    if (model.riding) Soft("Kijken of er op fietsafstand iets mooiers is…", Modifier.padding(bottom = 6.dp))
     if (model.found.size > 1) Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), Arrangement.spacedBy(8.dp)) {
         model.found.forEachIndexed { i, s ->
             FilterChip(i == model.chosen, {
@@ -437,10 +609,12 @@ private fun Results(model: DiscoverModel, more: Boolean, toggle: () -> Unit, kee
     else Text(r.route.name, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(vertical = 4.dp))
     val climb = r.route.line.climb().first
     val pace = rememberPace()
+    val context = LocalContext.current
     Figures(Fmt.dist(r.route.lengthM) to "afstand", Fmt.hours(pace.timeMs(r.route.lengthM, climb)) to if (pace.learned) "jouw tempo" else "ongeveer", if (r.route.line.hasElevation) "${climb.roundToInt()} m" to "stijging" else "–" to "stijging")
     // Eerst de knoppen, dan pas de details: zo hoef je nooit te scrollen om te bewaren.
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
-        Button(keep, Modifier.weight(1f)) { Text("Bewaar route") }
+        Button(keep, Modifier.weight(1f)) { Text(if (model.task != null) "Kies deze lus" else "Bewaar route") }
+        if (model.bikeM > 0) OutlinedButton({ bikeTo(context, r.route.line.lat[0], r.route.line.lon[0]) }, Modifier.weight(1f)) { Text("Fiets erheen") }
     }
     // Vier knoppen naast elkaar: met de gewone marge breekt de tekst af.
     val tight = PaddingValues(horizontal = 4.dp)
@@ -474,6 +648,16 @@ private fun Results(model: DiscoverModel, more: Boolean, toggle: () -> Unit, kee
             }
         }
         if (r.route.line.hasElevation) Heights(r.route.line, Modifier.padding(top = 10.dp))
+    }
+}
+
+/** Geeft het vertrekpunt door aan je eigen navigatie-app. */
+fun bikeTo(context: Context, lat: Double, lon: Double) {
+    val at = "%.6f,%.6f".format(java.util.Locale.US, lat, lon)
+    try {
+        context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("geo:$at?q=$at(Vertrekpunt)")))
+    } catch (e: android.content.ActivityNotFoundException) {
+        context.phone.notice.value = "Geen navigatie-app gevonden"
     }
 }
 

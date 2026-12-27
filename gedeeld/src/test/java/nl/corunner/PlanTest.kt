@@ -1,0 +1,245 @@
+package nl.corunner
+
+import nl.corunner.plan.Aim
+import nl.corunner.plan.Coach
+import nl.corunner.plan.Familiar
+import nl.corunner.plan.Kind
+import nl.corunner.plan.Level
+import nl.corunner.plan.Plan
+import nl.corunner.plan.Planner
+import nl.corunner.plan.Race
+import nl.corunner.plan.Setup
+import nl.corunner.plan.Vdot
+import nl.corunner.plan.Verdict
+import nl.corunner.plan.WatchPlan
+import nl.corunner.plan.Weather
+import nl.corunner.shared.Feeling
+import nl.corunner.shared.WorkoutSummary
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.time.DayOfWeek
+import java.time.DayOfWeek.*
+import java.time.LocalDate
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
+
+class PlanTest {
+    private val monday = LocalDate.of(2027, 1, 4)
+    private val zone = ZoneOffset.UTC
+
+    private fun run(day: LocalDate, km: Double, pace: Int = 390, hr: Int? = 140, session: String? = null, feeling: Feeling? = null, pain: Boolean = false, zones: List<Long> = List(5) { 0L }) = WorkoutSummary(
+        day.atTime(18, 0).toInstant(zone).toEpochMilli(), false, (km * pace * 1000).toLong(), km * 1000, 0.0, hr, null, null, 0, 0.0, emptyList(), zones, emptyList(), sessionId = session, feeling = feeling, pain = pain,
+    )
+
+    private fun plan(setup: Setup, level: Level, from: LocalDate = monday) = Plan(setup, level, from, Planner(setup, level).build(from))
+
+    @Test
+    fun formulesKloppenMetDeTabellen() {
+        // Daniels: 20:00 op 5 km is ongeveer 49,8 en geeft zo'n 41:30 op 10 km.
+        val v = Vdot.of(5000.0, 1200.0)
+        assertEquals(49.8, v, 0.3)
+        assertEquals(41.5 * 60, Vdot.predict(v, 10_000.0).toDouble(), 20.0)
+        assertEquals(1200.0, Vdot.predict(v, 5000.0).toDouble(), 2.0)
+        assertTrue(Vdot.pace(v, 0.66) > Vdot.pace(v, 0.88) && Vdot.pace(v, 0.88) > Vdot.pace(v, 0.975))
+    }
+
+    /** De regels moeten voor elke combinatie gelden, niet enkel voor een voorbeeld. */
+    @Test
+    fun elkSchemaIsVeilig() {
+        val weekdays = listOf(setOf(WEDNESDAY, SUNDAY), setOf(TUESDAY, THURSDAY, SUNDAY), setOf(MONDAY, TUESDAY, WEDNESDAY), setOf(MONDAY, WEDNESDAY, FRIDAY, SATURDAY), setOf(MONDAY, TUESDAY, THURSDAY, FRIDAY, SUNDAY), DayOfWeek.entries.toSet() - FRIDAY)
+        val levels = listOf(Level(0.0, 0.0, 26.0), Level(4.0, 2.0, 28.0), Level(9.0, 5.0, 32.0), Level(20.0, 9.0, 40.0), Level(45.0, 18.0, 52.0))
+        var n = 0
+        for (m in listOf(5000, 10_000, 21_098, 42_195)) for (weeks in listOf(1, 3, 8, 16, 26)) for (d in weekdays) for (l in levels) for (offset in listOf(0L, 3L)) {
+            val from = monday.plusDays(offset)
+            val race = Race("", monday.plusWeeks(weeks - 1L).plusDays(6), m)
+            val s = Setup(Aim.RACE, race, days = d, longDay = d.max(), maxMin = 60)
+            val p = plan(s, l, from)
+            val name = "$m m, $weeks weken, $d, $l, vanaf $from"
+            n++
+            assertEquals(name, race.date, p.sessions.last().date)
+            assertEquals(name, 1, p.sessions.count { it.kind == Kind.RACE })
+            assertEquals(name, p.sessions.size, p.sessions.map { it.date }.toSet().size)
+            assertTrue(name, p.sessions.all { it.date >= from && (it.date.dayOfWeek in d || it.kind == Kind.RACE) })
+            assertTrue(name, p.sessions.none { it.date == race.date.minusDays(1) })
+            assertTrue(name, p.sessions.all { it.distanceM > 0 && it.durationSec > 0 })
+            assertTrue(name, p.sessions.filter { it.kind != Kind.LONG && it.kind != Kind.RACE }.all { it.durationSec <= 61 * 60 })
+            assertTrue(name, p.sessions.filter { it.kind == Kind.LONG }.all { it.durationSec <= 3 * 3600 + 300 })
+            p.sessions.zipWithNext().forEach { (a, b) -> assertFalse("$name: ${a.date}", a.kind.hard && b.kind.hard && ChronoUnit.DAYS.between(a.date, b.date) == 1L) }
+            // Per week nooit meer dan een kleine stap boven het hoogste tot dan toe.
+            var most = maxOf(l.weekKm, d.size * 3.0, 6.0)
+            for (w in p.sessions.filter { it.kind != Kind.RACE }.groupBy { ChronoUnit.WEEKS.between(monday, it.date) }.toSortedMap().values) {
+                val km = w.sumOf { it.distanceM } / 1000.0
+                assertTrue("$name: $km na $most", km <= most * 1.15 + 3.5)
+                most = maxOf(most, km)
+            }
+            var long = maxOf(l.longestKm, 3.0)
+            for (x in p.sessions.filter { it.kind == Kind.LONG }) {
+                assertTrue("$name: lang ${x.distanceM} na $long", x.distanceM / 1000.0 <= maxOf(long * 1.1, long + 0.7) + 2.0)
+                long = maxOf(long, x.distanceM / 1000.0)
+            }
+        }
+        assertEquals(1200, n)
+    }
+
+    @Test
+    fun afbouwenNaarDeWedstrijd() {
+        val p = plan(Setup(Aim.RACE, Race("", monday.plusWeeks(11).plusDays(6), 10_000)), Level(18.0, 8.0, 40.0))
+        val weeks = p.sessions.filter { it.kind != Kind.RACE }.groupBy { ChronoUnit.WEEKS.between(monday, it.date) }.mapValues { e -> e.value.sumOf { it.distanceM } }
+        assertTrue(weeks.getValue(11) < weeks.getValue(10) * 0.7)
+        assertTrue(weeks.getValue(3) < weeks.getValue(2)) // herstelweek
+        assertTrue(weeks.values.max() > weeks.getValue(0) * 1.3)
+        assertTrue(p.sessions.any { it.kind == Kind.TEMPO } && p.sessions.any { it.kind == Kind.INTERVAL })
+        assertTrue(Planner.warnings(p).isEmpty())
+    }
+
+    @Test
+    fun beginnerWisseltLopenEnWandelenAf() {
+        val p = plan(Setup(Aim.BUILD), Level(0.0, 0.0, 26.0))
+        assertEquals(Kind.RUNWALK, p.sessions.first().kind)
+        assertEquals(60, p.sessions.first().phases[1].durationSec)
+        assertTrue(p.sessions.last().kind == Kind.LONG || p.sessions.last().kind == Kind.EASY)
+        assertTrue(p.sessions.none { it.kind.hard })
+    }
+
+    @Test
+    fun tussenwedstrijdKrijgtRustErrond() {
+        val t = Race("Testloop", monday.plusWeeks(5).plusDays(5), 5000) // een zaterdag
+        val p = plan(Setup(Aim.RACE, Race("", monday.plusWeeks(11).plusDays(6), 10_000), listOf(t)), Level(18.0, 8.0, 40.0))
+        assertEquals(Kind.RACE, p.sessions.single { it.date == t.date }.kind)
+        assertTrue(p.sessions.none { it.date == t.date.minusDays(1) || it.date == t.date.plusDays(1) })
+        assertTrue(p.sessions.none { it.kind.hard && it.date > t.date && it.date <= t.date.plusDays(8) })
+    }
+
+    @Test
+    fun waarschuwtBijTeWeinigTijd() {
+        assertEquals(1, Planner.warnings(plan(Setup(Aim.RACE, Race("", monday.plusWeeks(4), 42_195)), Level(10.0, 6.0, 35.0))).size)
+        assertTrue(Planner.warnings(plan(Setup(Aim.RACE, Race("", monday.plusWeeks(10), 10_000, 35 * 60)), Level(20.0, 9.0, 40.0))).single().contains("streeftijd"))
+    }
+
+    @Test
+    fun niveauUitTrainingen() {
+        assertNull(Level.learn(emptyList(), 190, monday, zone))
+        // De foute meting van 0.1: 60 m in 30 minuten.
+        assertNull(Level.learn(listOf(run(monday.minusDays(2), 0.06, 30_000)), 190, monday, zone))
+        val steady = (0..11).map { run(monday.minusDays(1L + it * 3), 6.0) }
+        val l = Level.learn(steady, 190, monday, zone)!!
+        assertEquals(14.0, l.weekKm, 2.5)
+        assertEquals(6.0, l.longestKm, 0.01)
+        // Zelfde trainingen, maar twee maanden geleden: minder conditie, minder omvang, kortere langste loop.
+        val old = Level.learn(steady, 190, monday.plusDays(60), zone)!!
+        assertTrue(old.vdot < l.vdot * 0.95 && old.weekKm < l.weekKm * 0.2 && old.longestKm < 4.5)
+        // Zelfde tempo bij lagere hartslag is een betere conditie.
+        assertTrue(Level.learn(steady.map { it.copy(avgHr = 125) }, 190, monday, zone)!!.vdot > l.vdot + 3)
+    }
+
+    @Test
+    fun json() {
+        val p = plan(Setup(Aim.RACE, Race("Loop", monday.plusWeeks(9), 10_000, 3000), listOf(Race("", monday.plusWeeks(4), 5000))), Level(18.0, 8.0, 40.0))
+        assertEquals(p, Plan.fromJson(JSONObject(p.toJson().toString())))
+        val w = WatchPlan(188, p.sessions.take(3))
+        assertEquals(w, WatchPlan.read(w.write()))
+        val r = run(monday, 5.0, session = "x", feeling = Feeling.HEAVY, pain = true)
+        assertEquals(r, WorkoutSummary.fromJson(JSONObject(r.toJson().toString())))
+    }
+
+    private val base = plan(Setup(Aim.RACE, Race("", monday.plusWeeks(11).plusDays(6), 10_000)), Level(18.0, 8.0, 38.0))
+    private fun coach(today: LocalDate, runs: List<WorkoutSummary>, v: Map<Long, Verdict> = emptyMap()) = Coach(base, runs, v, today, zone)
+    private fun follow(until: LocalDate, feeling: Feeling? = Feeling.GOOD) = base.sessions.filter { it.date < until }.map { run(it.date, it.distanceM / 1000.0, feeling = feeling) }
+
+    @Test
+    fun wieHetSchemaVolgtKrijgtGeenVoorstel() {
+        val today = monday.plusDays(8)
+        val c = coach(today, follow(today))
+        assertTrue(base.sessions.filter { it.date < today }.all { it.id in c.done })
+        assertNull(c.proposal())
+        assertEquals(today, c.next!!.date)
+    }
+
+    @Test
+    fun trainingEenDagLaterTeltMee() {
+        val s = base.sessions[0]
+        assertNotNull(coach(s.date.plusDays(1), listOf(run(s.date.plusDays(1), s.distanceM / 1000.0))).done[s.id])
+        assertFalse(s.id in coach(s.date.plusDays(1), listOf(run(s.date, 0.6))).done)
+    }
+
+    @Test
+    fun pijnGeeftRust() {
+        val today = monday.plusDays(8)
+        val r = follow(today)
+        val p = coach(today, r, mapOf(r.last().startEpochMs to Verdict(Feeling.GOOD, true))).proposal()!!
+        assertTrue(p.key.startsWith("pijn"))
+        assertTrue(p.plan.sessions.none { it.date in today..today.plusDays(3) })
+        assertTrue(p.plan.sessions.none { it.kind.hard && it.date <= today.plusDays(16) })
+        assertNull(coach(today, r, mapOf(r.last().startEpochMs to Verdict(Feeling.GOOD, true))).proposal(setOf(p.key)))
+    }
+
+    @Test
+    fun tweeKeerZwaarGeeftRustigereWeek() {
+        val today = monday.plusDays(14)
+        val p = coach(today, follow(today, Feeling.HEAVY)).proposal()!!
+        assertTrue(p.key.startsWith("zwaar"))
+        val week = today..today.plusDays(7)
+        assertTrue(p.plan.sessions.filter { it.date in week }.none { it.kind.hard })
+        assertTrue(p.plan.sessions.filter { it.date in week }.sumOf { it.distanceM } < base.sessions.filter { it.date in week }.sumOf { it.distanceM })
+        assertEquals(base.sessions.filter { it.date > today.plusDays(7) }, p.plan.sessions.filter { it.date > today.plusDays(7) })
+    }
+
+    @Test
+    fun drieGemistHerbouwtZonderInhalen() {
+        val today = monday.plusDays(28)
+        val p = coach(today, follow(monday.plusDays(14))).proposal()!!
+        assertTrue(p.key.startsWith("gemist"))
+        fun week(l: List<nl.corunner.plan.Session>) = l.filter { it.date in today..today.plusDays(6) }.sumOf { it.distanceM }
+        assertTrue(week(p.plan.sessions) <= week(base.sessions))
+        assertEquals(base.sessions.last().date, p.plan.sessions.last().date)
+        assertEquals(p.plan.sessions.size, p.plan.sessions.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun langeLoopSchuiftOp() {
+        val today = monday.plusDays(7) // maandag na de gemiste zondag, dinsdag is rustig
+        val p = coach(today, follow(monday.plusDays(6))).proposal()
+        if (base.sessions.any { it.kind.hard && it.date == today.plusDays(1) }) assertNull(p) else {
+            assertTrue(p!!.key.startsWith("lang"))
+            assertEquals(today, p.plan.sessions.single { it.id == base.sessions.last { s -> s.date < today }.id }.date)
+        }
+    }
+
+    @Test
+    fun drieKeerLichtVraagtMeer() {
+        val today = monday.plusDays(8)
+        val p = coach(today, follow(today, Feeling.LIGHT)).proposal()!!
+        assertTrue(p.key.startsWith("licht"))
+        assertTrue(p.plan.level.vdot > base.level.vdot)
+        assertTrue(p.plan.sessions.first { it.date >= today }.distanceM <= 12_000)
+    }
+
+    @Test
+    fun bekendTerrein() {
+        val a = listOf(doubleArrayOf(50.85, 4.69), doubleArrayOf(50.86, 4.69), doubleArrayOf(50.86, 4.71))
+        val f = Familiar(listOf(a))
+        assertEquals(1.0, f.share(a), 0.01)
+        assertEquals(1.0, f.share(a.map { doubleArrayOf(it[0] + 0.0001, it[1]) }), 0.05)
+        assertEquals(0.0, f.share(a.map { doubleArrayOf(it[0] + 0.05, it[1]) }), 0.01)
+        assertEquals(0.0, Familiar(emptyList()).share(a), 0.0)
+    }
+
+    @Test
+    fun weer() {
+        val hours = (0..23).map { "2027-01-04T%02d:00".format(it) }
+        fun a(f: (Int) -> Number) = JSONArray(hours.indices.map(f))
+        val o = JSONObject().put("hourly", JSONObject().put("time", JSONArray(hours)).put("temperature_2m", a { it }).put("apparent_temperature", a { if (it in 13..16) 30 else 15 })
+            .put("precipitation_probability", a { 40 }).put("precipitation", a { 0 }).put("weather_code", a { if (it == 18) 95 else 1 }).put("wind_gusts_10m", a { 20 }))
+        val w = Weather.read(o, monday)!!
+        assertEquals(7, w.low)
+        assertEquals(listOf("Kans op onweer tussen 18 en 19 uur. Loop dan niet buiten", "Hitte tussen 13 en 17 uur. Loop vroeg of laat, trager, en drink genoeg"), w.warnings)
+        assertNull(Weather.read(o, monday.plusDays(1)))
+        assertTrue(Weather.url(50.8565, 4.6957).contains("latitude=50.9&longitude=4.7"))
+    }
+}

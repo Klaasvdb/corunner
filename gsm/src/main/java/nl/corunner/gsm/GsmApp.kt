@@ -20,11 +20,18 @@ import kotlinx.coroutines.launch
 import nl.corunner.gsm.ui.BaseMap
 import nl.corunner.gsm.ui.OfflineMaps
 import nl.corunner.link.RunLink
+import nl.corunner.plan.Coach
+import nl.corunner.plan.WatchPlan
 import org.maplibre.android.MapLibre
+import java.time.LocalDate
+
+/** [easy]: een groene lus mag, eventueel op fietsafstand; anders liever vlak en verhard. */
+data class LoopTask(val session: String, val title: String, val km: Float, val easy: Boolean)
 
 class GsmApp : Application() {
     val routes by lazy { RouteStore(this) }
     val trainings by lazy { TrainingStore(this) }
+    val plans by lazy { PlanStore(this) }
     val maps by lazy { MapStore(this) }
     val areas by lazy { AreaStore(this, maps) }
     val elevation by lazy { Elevation(maps) }
@@ -40,6 +47,32 @@ class GsmApp : Application() {
         prefs.edit().putString("kaart", m.name).apply()
     }
 
+    /** De training waarvoor je op de kaart een lus zoekt. */
+    val loop = MutableStateFlow<LoopTask?>(null)
+
+    /** Bewaart een wijziging aan het schema en houdt horloge en herinneringen gelijk. */
+    suspend fun change(edit: (PlanData) -> PlanData) {
+        plans.update(edit)
+        refresh()
+    }
+
+    /** Zet de trainingen van de komende week klaar voor het horloge. Zonder schema gaat er een lege lijst. */
+    suspend fun refresh() {
+        val d = plans.load()
+        Reminders.schedule(this, d)
+        val today = LocalDate.now()
+        val coach = d.plan?.let { Coach(it, trainings.load(), d.verdicts, today) }
+        val week = d.plan?.sessions.orEmpty().filter { it.date in today..today.plusDays(7) && it.id !in coach!!.done }
+        attempt { RunLink.sendSchema(this, WatchPlan(d.plan?.setup?.maxHr ?: 0, week).write()) }
+    }
+
+    /** Waar een training begint: de gekozen lus, anders je eerste vertrekpunt. */
+    suspend fun placeFor(session: String): Pair<Double, Double>? {
+        val line = plans.load().loops[session]?.let { routes.get(it.route) }?.line
+        if (line != null && line.size > 0) return line.lat[0] to line.lon[0]
+        return plans.starts.value.firstOrNull()?.let { it.lat to it.lon }
+    }
+
     /** Korte melding onderaan het scherm. */
     val notice = MutableStateFlow<String?>(null)
 
@@ -48,6 +81,7 @@ class GsmApp : Application() {
         Brand.name = "Corunner"
         Brand.userAgent = "Corunner/${BuildConfig.VERSION_NAME} (running app)"
         MapLibre.getInstance(this)
+        scope.launch { attempt { refresh() } }
     }
 
     suspend fun findWatch(): Node? = attempt { RunLink.watch(this) }.getOrNull()

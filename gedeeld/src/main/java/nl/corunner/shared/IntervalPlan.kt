@@ -6,11 +6,12 @@ enum class PhaseType(val label: String) {
     WARMUP("Warming-up"),
     RUN("Lopen"),
     WALK("Wandelen"),
+    JOG("Rustig"),
     COOLDOWN("Cooling-down"),
 }
 
-/** [round] is 0 voor warming-up en cooling-down. */
-data class Phase(val type: PhaseType, val durationSec: Int, val round: Int = 0)
+/** [round] is 0 voor warming-up en cooling-down. [paceSec] is het streeftempo in seconden per km. */
+data class Phase(val type: PhaseType, val durationSec: Int, val round: Int = 0, val paceSec: Int? = null)
 
 data class PhasePosition(val index: Int, val phase: Phase, val remainingSec: Int, val progress: Float)
 

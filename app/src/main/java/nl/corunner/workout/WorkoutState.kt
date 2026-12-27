@@ -4,6 +4,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import nl.corunner.plan.Session
 import nl.corunner.shared.PhasePosition
 import nl.corunner.shared.WorkoutSummary
 
@@ -22,6 +23,9 @@ data class Lap(val number: Int, val durationMs: Long, val distanceM: Double, val
 data class WorkoutState(
     val status: SessionStatus = SessionStatus.IDLE,
     val intervals: Boolean = false,
+    /** De training uit het schema die je nu loopt. */
+    val planned: Session? = null,
+    val rounds: Int = 0,
     /** Actieve tijd op het moment [checkpointWallMs]; de klok loopt van daaruit door. */
     val activeMsAtCheckpoint: Long = 0,
     val checkpointWallMs: Long = 0,

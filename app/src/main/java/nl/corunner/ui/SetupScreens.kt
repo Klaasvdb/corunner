@@ -72,7 +72,7 @@ enum class EditKey(
 fun IntervalSetupScreen(settings: AppSettings, onEdit: (EditKey) -> Unit) {
     val plan = settings.intervalPlan
     ListScreen {
-        header("Schema")
+        header("Eigen intervallen")
         item { Text("Totaal ${Format.seconds(plan.totalSec)} · ${plan.phases.size} blokken", style = MaterialTheme.typography.bodySmall) }
         listOf(EditKey.WARMUP, EditKey.RUN, EditKey.WALK, EditKey.REPEATS, EditKey.COOLDOWN).forEach { key ->
             item { WideButton(key.title, key.format(key.get(settings))) { onEdit(key) } }

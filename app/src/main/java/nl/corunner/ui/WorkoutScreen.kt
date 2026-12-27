@@ -50,6 +50,7 @@ import nl.corunner.data.AppSettings
 import nl.corunner.service.WorkoutService
 import nl.corunner.shared.Format
 import nl.corunner.shared.HeartRateZones
+import nl.corunner.shared.PhaseType
 import nl.corunner.workout.GpsStatus
 import nl.corunner.workout.SessionStatus
 import nl.corunner.workout.WorkoutSession
@@ -69,8 +70,17 @@ fun PrepareScreen(settings: AppSettings, onStart: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(if (state.intervals) "Intervallen" else "Vrij lopen", style = MaterialTheme.typography.titleMedium)
-            if (state.intervals) {
+            val planned = state.planned
+            Text(planned?.kind?.label ?: if (state.intervals) "Intervallen" else "Vrij lopen", style = MaterialTheme.typography.titleMedium)
+            if (planned != null) {
+                val run = planned.phases.firstOrNull { it.type == PhaseType.RUN }
+                Text(
+                    if (run != null) "${state.rounds} × ${Format.seconds(run.durationSec)}" + run.paceSec?.let { " aan ${Format.pace(it.toDouble())} /km" }.orEmpty()
+                    else "${Format.km(planned.distanceM.toDouble())} km" + planned.hrHigh?.let { ", onder $it bpm" }.orEmpty(),
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            } else if (state.intervals) {
                 Text(
                     "${Format.seconds(settings.runSec)} lopen / ${Format.seconds(settings.walkSec)} wandelen ×${settings.repeats}",
                     textAlign = TextAlign.Center,
@@ -181,10 +191,13 @@ private fun MainPage(state: WorkoutState, now: Long, settings: AppSettings) {
                 Text(if (paused) "GEPAUZEERD" else pos.phase.type.label.uppercase(), color = color, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 Text(Format.seconds(pos.remainingSec), color = color, fontSize = 34.sp, fontWeight = FontWeight.Bold)
                 if (pos.phase.round > 0) {
-                    Text("Ronde ${pos.phase.round}/${settings.repeats}", style = MaterialTheme.typography.bodySmall)
+                    Text("Ronde ${pos.phase.round}/${state.rounds}" + pos.phase.paceSec?.let { " · doel ${Format.pace(it.toDouble())}" }.orEmpty(), style = MaterialTheme.typography.bodySmall)
                 }
             } else if (state.intervalsFinished) {
                 Text("Schema klaar ✓", color = GoodColor)
+            }
+            state.planned?.takeIf { it.phases.isEmpty() }?.let {
+                Text("${it.kind.label} · ${Format.km(it.distanceM.toDouble())} km", color = if (state.distanceM >= it.distanceM) GoodColor else Color.LightGray, style = MaterialTheme.typography.bodySmall)
             }
             if (paused && pos == null) Text("GEPAUZEERD", color = WarmupColor, fontWeight = FontWeight.Bold)
             state.error?.let { ErrorText(it) }

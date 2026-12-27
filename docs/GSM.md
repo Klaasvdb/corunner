@@ -1,10 +1,11 @@
 # De gsm-app
 
-Vier tabs, in de stijl van Haaik.
+Vijf tabs, in de stijl van Haaik.
 
 | Tab | Wat |
 |---|---|
-| **Kaart** | *Mooie lus*: kies vertrek en afstand (2 tot 21 km), krijg tot drie lussen. *Zelf tekenen*: tik punten aan, de weg ertussen volgt de paden. Highlights, vier achtergrondkaarten |
+| **Schema** | Trainen naar een wedstrijd of voor je conditie; zie [SCHEMA.md](SCHEMA.md) |
+| **Kaart** | *Mooie lus*: kies vertrek en afstand (2 tot 32 km), krijg tot drie lussen. *Zelf tekenen*: tik punten aan, de weg ertussen volgt de paden. Highlights, vier achtergrondkaarten |
 | **Routes** | Bewaarde routes met kaart, hoogteprofiel en verwachte tijd; hernoemen, omkeren, delen als gpx, gpx openen |
 | **Trainingen** | Komen vanzelf van het horloge. Kilometers per week, en per training kaart, tempo, hartslagzones en kilometertijden |
 | **Horloge** | Verbinding, kaartopslag, bronvermelding |

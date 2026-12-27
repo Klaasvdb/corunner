@@ -36,7 +36,7 @@ val PhaseType.color: Color
     get() = when (this) {
         PhaseType.WARMUP -> WarmupColor
         PhaseType.RUN -> RunColor
-        PhaseType.WALK -> WalkColor
+        PhaseType.WALK, PhaseType.JOG -> WalkColor
         PhaseType.COOLDOWN -> CooldownColor
     }
 
@@ -85,7 +85,7 @@ fun CorunnerApp(isAmbient: Boolean) {
                 }
                 composable(Routes.SUMMARY) {
                     val state by WorkoutSession.state.collectAsStateWithLifecycle()
-                    state.summary?.let { SummaryScreen(it, state.error) }
+                    state.summary?.let { SummaryScreen(it, state.error, history) }
                 }
                 composable(Routes.INTERVALS) { IntervalSetupScreen(settings) { nav.navigate(Routes.edit(it)) } }
                 composable(Routes.METRONOME) { MetronomeSetupScreen(settings, repo) { nav.navigate(Routes.edit(it)) } }

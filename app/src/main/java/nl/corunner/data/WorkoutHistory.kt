@@ -20,6 +20,8 @@ class WorkoutHistory(context: Context) {
 
     suspend fun add(summary: WorkoutSummary) = change { (listOf(summary) + it).take(MAX_ENTRIES) }
 
+    suspend fun replace(summary: WorkoutSummary) = change { list -> list.map { if (it.startEpochMs == summary.startEpochMs) summary else it } }
+
     suspend fun delete(startEpochMs: Long) = change { list -> list.filter { it.startEpochMs != startEpochMs } }
 
     private suspend fun change(block: (List<WorkoutSummary>) -> List<WorkoutSummary>) = withContext(Dispatchers.IO) {

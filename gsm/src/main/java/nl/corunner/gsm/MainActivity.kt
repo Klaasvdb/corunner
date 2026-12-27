@@ -34,6 +34,10 @@ import app.haaik.data.attempt
 import nl.corunner.gsm.ui.DiscoverScreen
 import nl.corunner.gsm.ui.Glyph
 import nl.corunner.gsm.ui.CorunnerTheme
+import nl.corunner.gsm.ui.PlanScreen
+import nl.corunner.gsm.ui.PlanSettingsScreen
+import nl.corunner.gsm.ui.PlanSetupScreen
+import nl.corunner.gsm.ui.SessionScreen
 import nl.corunner.gsm.ui.TrainingScreen
 import nl.corunner.gsm.ui.TrainingsScreen
 import nl.corunner.gsm.ui.RouteScreen
@@ -47,12 +51,13 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val incoming = MutableStateFlow<Uri?>(null)
+    private val session = MutableStateFlow<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         if (savedInstanceState == null) take(intent)
-        setContent { CorunnerTheme { Frame(incoming) } }
+        setContent { CorunnerTheme { Frame(incoming, session) } }
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -61,11 +66,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun take(i: Intent) {
+        session.value = i.getStringExtra(SESSION)
         incoming.value = when (i.action) {
             Intent.ACTION_VIEW -> i.data
             Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, Uri::class.java)
             else -> null
         }?.takeIf { it.scheme == "content" }
+    }
+
+    companion object {
+        const val SESSION = "sessie"
     }
 }
 
@@ -86,11 +96,12 @@ suspend fun importGpx(context: Context, uri: Uri): String? {
 private class Tab(val path: String, val label: String, val icon: Int)
 
 private val TABS = listOf(
+    Tab("schema", "Schema", R.drawable.ic_plan),
     Tab("kaart", "Kaart", R.drawable.ic_map), Tab("routes", "Routes", R.drawable.ic_route), Tab("trainingen", "Trainingen", R.drawable.ic_run), Tab("horloge", "Horloge", R.drawable.ic_watch),
 )
 
 @Composable
-private fun Frame(incoming: MutableStateFlow<Uri?>) {
+private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<String?>) {
     val context = LocalContext.current
     val nav = rememberNavController()
     val bar = remember { SnackbarHostState() }
@@ -107,6 +118,12 @@ private fun Frame(incoming: MutableStateFlow<Uri?>) {
             importGpx(context, uri)?.let { nav.navigate("route/$it") }
         }
     }
+    LaunchedEffect(Unit) {
+        session.filterNotNull().collect {
+            session.value = null
+            nav.navigate("sessie/$it") { launchSingleTop = true }
+        }
+    }
     val at by nav.currentBackStackEntryAsState()
     Scaffold(
         snackbarHost = { SnackbarHost(bar) },
@@ -115,7 +132,8 @@ private fun Frame(incoming: MutableStateFlow<Uri?>) {
             val path = at?.destination?.route.orEmpty()
             NavigationBar {
                 TABS.forEach { t ->
-                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && path.startsWith("training/")
+                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && path.startsWith("training/") ||
+                        t.path == "schema" && (path.startsWith("sessie/") || path.startsWith("schema/"))
                     NavigationBarItem(on, {
                         // De kaart ligt altijd onderaan.
                         if (t.path == "kaart") nav.popBackStack("kaart", false) else nav.navigate(t.path) {
@@ -129,7 +147,13 @@ private fun Frame(incoming: MutableStateFlow<Uri?>) {
         },
     ) { p ->
         NavHost(nav, "kaart", Modifier.fillMaxSize().padding(p)) {
-            composable("kaart") { DiscoverScreen({ nav.navigate("route/$it") }) }
+            composable("kaart") { DiscoverScreen({ nav.navigate("route/$it") }, { nav.navigate("sessie/$it") { launchSingleTop = true } }) }
+            composable("schema") { PlanScreen({ nav.navigate("sessie/$it") }, { nav.navigate("schema/maken") }, { nav.navigate("schema/instellingen") }) }
+            composable("schema/maken") { PlanSetupScreen { nav.popBackStack("schema", false) } }
+            composable("schema/instellingen") { PlanSettingsScreen { nav.popBackStack() } }
+            composable("sessie/{id}") { e ->
+                SessionScreen(e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }, { nav.navigate("route/$it") }, { nav.navigate("training/$it") }) { nav.popBackStack("kaart", false) }
+            }
             composable("routes") { RoutesScreen { nav.navigate("route/$it") } }
             composable("route/{id}") { e -> RouteScreen(e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } }
             composable("trainingen") { TrainingsScreen { nav.navigate("training/$it") } }

@@ -15,11 +15,13 @@ class LinkService : WearableListenerService() {
         val items = events.filter { it.type == DataEvent.TYPE_CHANGED }.map { it.dataItem.freeze() }
         runBlocking {
             for (item in items) attempt {
+                if (!item.uri.path.orEmpty().startsWith(RunLink.TRAINING)) return@attempt
                 phone.trainings.receive(RunLink.read(this@LinkService, item) ?: return@attempt)
                 // Wissen betekent: aangekomen.
                 Link.done(this@LinkService, item.uri)
                 Log.i("Corunner", "Training ontvangen")
             }
+            attempt { phone.refresh() }
         }
     }
 }

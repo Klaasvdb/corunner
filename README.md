@@ -5,7 +5,7 @@ gps-route en muziekbediening. Het horloge werkt zonder gsm. De Android-app erbij
 bewaart al je trainingen.
 
 Dit is een herbouw van versie 0.1, waarvan de broncode verloren was. Hoe alles werkt staat in
-[docs/WERKING.md](docs/WERKING.md); de gsm-app in [docs/GSM.md](docs/GSM.md).
+[docs/WERKING.md](docs/WERKING.md); de gsm-app in [docs/GSM.md](docs/GSM.md). Het trainingsschema: [docs/SCHEMA.md](docs/SCHEMA.md).
 
 ## Bouwen en installeren
 

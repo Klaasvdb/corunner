@@ -5,6 +5,7 @@ import app.haaik.data.Link
 import com.google.android.gms.wearable.Asset
 import com.google.android.gms.wearable.CapabilityClient
 import com.google.android.gms.wearable.DataItem
+import com.google.android.gms.wearable.DataMapItem
 import com.google.android.gms.wearable.Node
 import com.google.android.gms.wearable.PutDataMapRequest
 import com.google.android.gms.wearable.Wearable
@@ -19,6 +20,7 @@ import org.json.JSONObject
  */
 object RunLink {
     const val TRAINING = "/training/"
+    const val SCHEMA = "/schema"
     const val ASK = "/vraag/trainingen"
 
     /** Zo herkent de gsm het horloge waar Corunner op staat; zie res/values/wear.xml van het horloge. */
@@ -33,6 +35,14 @@ object RunLink {
         }.asPutDataRequest().setUrgent()
         Wearable.getDataClient(context).putDataItem(request).await()
     }
+
+    /** De komende trainingen voor het horloge. Blijft staan; gelijke inhoud wordt niet opnieuw verstuurd. */
+    suspend fun sendSchema(context: Context, text: String) {
+        val request = PutDataMapRequest.create(SCHEMA).apply { dataMap.putString("schema", text) }.asPutDataRequest().setUrgent()
+        Wearable.getDataClient(context).putDataItem(request).await()
+    }
+
+    fun schema(item: DataItem): String? = DataMapItem.fromDataItem(item).dataMap.getString("schema")
 
     /** Null als het pakket niet klopt. */
     suspend fun read(context: Context, item: DataItem): WorkoutSummary? {

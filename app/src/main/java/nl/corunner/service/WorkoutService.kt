@@ -57,6 +57,8 @@ import nl.corunner.shared.PhaseType
 import nl.corunner.shared.RouteGeometry
 import nl.corunner.shared.SensorWatch
 import nl.corunner.shared.Split
+import nl.corunner.data.PlanCopy
+import nl.corunner.plan.Session
 import nl.corunner.shared.Totals
 import nl.corunner.shared.WorkoutSummary
 import nl.corunner.workout.GpsStatus
@@ -84,6 +86,9 @@ class WorkoutService : LifecycleService() {
 
     private var settings = AppSettings()
     private var plan: IntervalPlan? = null
+    private var planned: Session? = null
+    private var reached = false
+    private var warmHrMs = 0L
     private var supportedTypes: Set<DataType<*, *>> = emptySet()
     private var supportsAutoPause = false
     private var batching: Set<BatchingMode> = emptySet()
@@ -148,10 +153,11 @@ class WorkoutService : LifecycleService() {
             ACTION_PREPARE -> {
                 startInForeground()
                 val intervals = intent.getBooleanExtra(EXTRA_INTERVALS, false)
+                val session = intent.getStringExtra(EXTRA_SESSION)
                 resetSession()
                 prepareJob = lifecycleScope.launch {
                     cancelJob?.join()
-                    prepare(intervals)
+                    prepare(intervals, session)
                 }
             }
             ACTION_START -> lifecycleScope.launch {
@@ -188,6 +194,9 @@ class WorkoutService : LifecycleService() {
         part = Totals()
         bridgeFrom = null
         ended = false
+        planned = null
+        reached = false
+        warmHrMs = 0
         startEpochMs = 0
         lastTickActiveMs = 0
         lastPhaseIndex = -1
@@ -204,9 +213,12 @@ class WorkoutService : LifecycleService() {
         route.clear()
     }
 
-    private suspend fun prepare(intervals: Boolean) {
+    private suspend fun prepare(own: Boolean, session: String?) {
         settings = settingsRepo.current()
-        plan = if (intervals) settings.intervalPlan else null
+        planned = session?.let { id -> PlanCopy.load(applicationContext)?.sessions?.firstOrNull { it.id == id } }
+        val steps = planned?.phases.orEmpty()
+        plan = if (steps.isNotEmpty()) IntervalPlan(steps, steps.count { it.type == PhaseType.RUN }) else if (own && planned == null) settings.intervalPlan else null
+        val intervals = plan != null
         voice.enabled = settings.voiceCues
         metronome.bpm = settings.bpm
         metronome.output = settings.metronomeOutput
@@ -214,6 +226,8 @@ class WorkoutService : LifecycleService() {
             it.copy(
                 status = SessionStatus.PREPARING,
                 intervals = intervals,
+                planned = planned,
+                rounds = plan?.repeats ?: 0,
                 gps = if (hasLocation()) GpsStatus.SEARCHING else GpsStatus.OFF,
                 metronomeOn = settings.metronomeEnabled,
                 bpm = settings.bpm,
@@ -280,7 +294,7 @@ class WorkoutService : LifecycleService() {
                 delay(250)
             }
         }
-        if (plan == null) voice.say("Training gestart")
+        if (plan == null) voice.say(planned?.let { "${it.kind.label} gestart. ${spokenKm(it.distanceM)}" } ?: "Training gestart")
     }
 
     private suspend fun endExercise() {
@@ -333,6 +347,7 @@ class WorkoutService : LifecycleService() {
             splits = splits.toList(),
             zoneMs = zoneMs.toList(),
             route = route.toList(),
+            sessionId = planned?.id,
         )
         WorkoutSession.update { it.copy(status = SessionStatus.ENDED, summary = summary, error = reason) }
         log.add("Klaar: ${s.distanceM.roundToInt()} m, ${s.steps} stappen, ${summary.activeMs / 1000} s${reason?.let { ", $it" }.orEmpty()}")
@@ -575,6 +590,7 @@ class WorkoutService : LifecycleService() {
             val activeMs = s.activeMs(now)
             plan?.let { updateInterval(it, activeMs, s) }
             updateHeartRate(s, now, activeMs)
+            planned?.let { guide(it, s, now, activeMs) }
             val km = (s.distanceM / 1000).toInt()
             if (km > lastAutoKm) {
                 lastAutoKm = km
@@ -584,6 +600,26 @@ class WorkoutService : LifecycleService() {
         updateMetronome()
         guard()
     }
+
+    /** Een duurloop uit het schema: seint als de afstand erop zit, en als je hartslag een halve minuut te hoog blijft. */
+    private fun guide(session: Session, s: WorkoutState, now: Long, activeMs: Long) {
+        if (session.phases.isNotEmpty()) return
+        if (!reached && s.distanceM >= session.distanceM) {
+            reached = true
+            haptics.done()
+            voice.say("${spokenKm(session.distanceM)} gelopen. Goed gedaan!")
+        }
+        val high = session.hrHigh ?: return
+        val hr = s.heartRate
+        if (hr == null || hr <= high) warmHrMs = activeMs
+        else if (activeMs - warmHrMs > SLOW_DOWN_MS && now - lastHrAlertMs > HR_ALERT_INTERVAL_MS) {
+            lastHrAlertMs = now
+            haptics.alert()
+            voice.say("Rustiger. Hartslag $hr, blijf onder $high")
+        }
+    }
+
+    private fun spokenKm(m: Int) = if (m % 1000 == 0) "${m / 1000} kilometer" else "${m / 1000} komma ${m % 1000 / 100} kilometer"
 
     private fun updateInterval(plan: IntervalPlan, activeMs: Long, s: WorkoutState) {
         val pos = plan.positionAt(activeMs / 1000.0)
@@ -613,7 +649,8 @@ class WorkoutService : LifecycleService() {
         if (phase.type == PhaseType.RUN) haptics.runStart() else haptics.walkStart()
         if (settings.countdownBeeps) voice.beep(long = true)
         val round = if (phase.type == PhaseType.RUN) ", ronde ${phase.round} van ${plan.repeats}" else ""
-        voice.say("${phase.type.label}$round. ${Format.spokenDuration(phase.durationSec * 1000L)}")
+        val pace = phase.paceSec?.let { ". Tempo ${Format.spokenPace(it.toDouble())}" }.orEmpty()
+        voice.say("${phase.type.label}$round. ${Format.spokenDuration(phase.durationSec * 1000L)}$pace")
     }
 
     private fun updateHeartRate(s: WorkoutState, now: Long, activeMs: Long) {
@@ -749,6 +786,7 @@ class WorkoutService : LifecycleService() {
         private const val MAX_RUN_SPEED = 7.0
         private const val NO_DATA = "Geen metingen, ik herstel…"
         private const val HR_ALERT_INTERVAL_MS = 30_000L
+        private const val SLOW_DOWN_MS = 30_000L
 
         private const val ACTION_PREPARE = "nl.corunner.PREPARE"
         private const val ACTION_START = "nl.corunner.START"
@@ -760,6 +798,7 @@ class WorkoutService : LifecycleService() {
         private const val ACTION_TOGGLE_METRONOME = "nl.corunner.TOGGLE_METRONOME"
         private const val ACTION_SET_BPM = "nl.corunner.SET_BPM"
         private const val EXTRA_INTERVALS = "intervals"
+        private const val EXTRA_SESSION = "sessie"
         private const val EXTRA_BPM = "bpm"
 
         private val HEART_RATE_TYPES: Set<DataType<*, *>> = setOf(DataType.HEART_RATE_BPM, DataType.HEART_RATE_BPM_STATS)
@@ -772,9 +811,9 @@ class WorkoutService : LifecycleService() {
         val heartRatePermission: String =
             if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS
 
-        fun prepare(context: Context, intervals: Boolean) {
+        fun prepare(context: Context, intervals: Boolean, session: String? = null) {
             WorkoutSession.reset()
-            ContextCompat.startForegroundService(context, intent(context, ACTION_PREPARE).putExtra(EXTRA_INTERVALS, intervals))
+            ContextCompat.startForegroundService(context, intent(context, ACTION_PREPARE).putExtra(EXTRA_INTERVALS, intervals).putExtra(EXTRA_SESSION, session))
         }
 
         fun start(context: Context) = send(context, ACTION_START)

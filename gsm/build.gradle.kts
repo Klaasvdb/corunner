@@ -20,8 +20,8 @@ android {
         minSdk = 28
         targetSdk = 36
         // Telefoon en horloge delen een id en hebben dus elk hun eigen reeks nummers.
-        versionCode = 100004
-        versionName = "0.3.0"
+        versionCode = 100005
+        versionName = "0.4.0"
     }
     signingConfigs {
         if (!sleutel.isEmpty) create("vast") {

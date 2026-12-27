@@ -18,11 +18,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -31,8 +33,12 @@ import androidx.wear.compose.foundation.lazy.ScalingLazyListScope
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import app.haaik.data.attempt
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import nl.corunner.data.WorkoutHistory
+import nl.corunner.link.RunLink
+import nl.corunner.shared.Feeling
 import nl.corunner.shared.Format
 import nl.corunner.shared.WorkoutSummary
 import java.text.SimpleDateFormat
@@ -42,10 +48,43 @@ import java.util.Locale
 private val dateFormat = SimpleDateFormat("EEE d MMM HH:mm", Locale.forLanguageTag("nl-NL"))
 
 @Composable
-fun SummaryScreen(summary: WorkoutSummary, error: String?) = SummaryList(summary) { items ->
-    header("Goed gedaan!")
-    error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) } }
-    items()
+fun SummaryScreen(summary: WorkoutSummary, error: String?, history: WorkoutHistory) {
+    val context = LocalContext.current.applicationContext
+    val scope = rememberCoroutineScope()
+    var feeling by rememberSaveable { mutableStateOf<Feeling?>(null) }
+    var pain by rememberSaveable { mutableStateOf(false) }
+    // Bij het bewaren gaat de training opnieuw naar de gsm, nu met je antwoord erbij.
+    fun say() {
+        val f = feeling
+        val p = pain
+        scope.launch(NonCancellable) {
+            val w = (history.find(summary.startEpochMs) ?: return@launch).copy(feeling = f, pain = p)
+            history.replace(w)
+            attempt { RunLink.send(context, w) }
+        }
+    }
+    SummaryList(summary) { items ->
+        header("Goed gedaan!")
+        error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) } }
+        if (summary.sessionId != null) {
+            item { Text("Hoe voelde het?") }
+            Feeling.entries.forEach { f ->
+                item {
+                    WideButton(f.label, colors = if (feeling == f) ButtonDefaults.buttonColors(containerColor = RunColor) else ButtonDefaults.filledTonalButtonColors()) {
+                        feeling = f
+                        say()
+                    }
+                }
+            }
+            item {
+                Toggle("Ik had pijn", pain) {
+                    pain = it
+                    say()
+                }
+            }
+        }
+        items()
+    }
 }
 
 @Composable
