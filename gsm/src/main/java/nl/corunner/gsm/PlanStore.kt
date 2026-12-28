@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import nl.corunner.plan.Alerts
 import nl.corunner.plan.Plan
 import nl.corunner.plan.Verdict
 import nl.corunner.plan.Weather
@@ -38,11 +39,12 @@ data class PlanData(
     val dayAt: Int = 8 * 60,
     /** Hoe ver je wil fietsen naar een mooiere lus; 0 is niet. */
     val bikeKm: Int = 5,
+    val alerts: Alerts = Alerts(),
 ) {
     fun toJson(): JSONObject = JSONObject().put("schema", plan?.toJson() ?: JSONObject.NULL)
         .put("oordeel", JSONObject().also { o -> verdicts.forEach { (k, v) -> o.put("$k", JSONObject().put("gevoel", v.feeling?.name ?: JSONObject.NULL).put("pijn", v.pain)) } })
         .put("beantwoord", JSONArray(closed.toList())).put("lussen", JSONObject().also { o -> loops.forEach { (k, v) -> o.put(k, JSONObject().put("route", v.route).put("fiets", v.bikeM)) } })
-        .put("avond", eveBefore).put("avondOm", eveAt).put("dag", sameDay).put("dagOm", dayAt).put("fietsKm", bikeKm)
+        .put("avond", eveBefore).put("avondOm", eveAt).put("dag", sameDay).put("dagOm", dayAt).put("fietsKm", bikeKm).put("meldingen", alerts.toJson())
 
     companion object {
         fun fromJson(o: JSONObject): PlanData {
@@ -53,7 +55,7 @@ data class PlanData(
                 o.optJSONObject("schema")?.let(Plan::fromJson),
                 v.keys().asSequence().associate { k -> k.toLong() to v.getJSONObject(k).let { x -> Verdict(Feeling.entries.firstOrNull { it.name == x.optString("gevoel") }, x.optBoolean("pijn")) } },
                 List(c.length()) { c.getString(it) }.toSet(), l.keys().asSequence().associateWith { k -> l.getJSONObject(k).let { LoopChoice(it.getString("route"), it.getInt("fiets")) } },
-                o.getBoolean("avond"), o.getInt("avondOm"), o.getBoolean("dag"), o.getInt("dagOm"), o.getInt("fietsKm"),
+                o.getBoolean("avond"), o.getInt("avondOm"), o.getBoolean("dag"), o.getInt("dagOm"), o.getInt("fietsKm"), Alerts.fromJson(o.optJSONObject("meldingen")),
             )
         }
     }

@@ -1,6 +1,16 @@
 package nl.corunner.gsm.ui
 
+import kotlin.math.roundToInt
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.asImageBitmap
+import android.graphics.Bitmap
 import androidx.annotation.DrawableRes
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -9,6 +19,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -16,14 +28,19 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -37,17 +54,48 @@ import app.haaik.core.Line
 import java.time.LocalDate
 
 private val Light: ColorScheme = lightColorScheme(
-    primary = Color(0xFFB03A0A), onPrimary = Color.White, primaryContainer = Color(0xFFFFDBCE), onPrimaryContainer = Color(0xFF380C00),
-    secondary = Color(0xFF75584D), onSecondary = Color.White, secondaryContainer = Color(0xFFFFD3C2), onSecondaryContainer = Color(0xFF2B160E), tertiary = Color(0xFF5B4A9E),
-    background = Color(0xFFFFF8F5), surface = Color(0xFFFFF8F5), surfaceContainerLow = Color(0xFFFBF1ED), surfaceContainer = Color(0xFFF6EBE6), surfaceContainerHigh = Color(0xFFF0E4DF), surfaceContainerHighest = Color(0xFFEADED9),
-    surfaceVariant = Color(0xFFEFDFD8), outline = Color(0xFF85736C), outlineVariant = Color(0xFFD8C2BA), onSurface = Color(0xFF221A16), onSurfaceVariant = Color(0xFF53433D),
+    primary = Color(0xFFC2186B), onPrimary = Color.White, primaryContainer = Color(0xFFFFE3EE), onPrimaryContainer = Color(0xFF3E0020),
+    secondary = Color(0xFF8A4A66), onSecondary = Color.White, secondaryContainer = Color(0xFFFFD0E3), onSecondaryContainer = Color(0xFF3A0B22), tertiary = Color(0xFFC2186B),
+    background = Color(0xFFFFF7FA), surface = Color(0xFFFFF7FA), surfaceContainerLow = Color(0xFFFFEFF5), surfaceContainer = Color(0xFFFDEAF1), surfaceContainerHigh = Color(0xFFF8E1EA), surfaceContainerHighest = Color(0xFFF2D9E3),
+    surfaceVariant = Color(0xFFF4DCE6), outline = Color(0xFF8B717C), outlineVariant = Color(0xFFDDC0CC), onSurface = Color(0xFF22171C), onSurfaceVariant = Color(0xFF5B4650),
 )
 private val Dark: ColorScheme = darkColorScheme(
-    primary = Color(0xFFFFB59A), onPrimary = Color(0xFF5B1A00), primaryContainer = Color(0xFF7F2A05), onPrimaryContainer = Color(0xFFFFDBCE),
-    secondary = Color(0xFFE6BEB0), onSecondary = Color(0xFF432A21), secondaryContainer = Color(0xFF5C4036), onSecondaryContainer = Color(0xFFFFDBCE), tertiary = Color(0xFFCBBEFF),
-    background = Color(0xFF16110F), surface = Color(0xFF16110F), surfaceContainerLow = Color(0xFF1D1714), surfaceContainer = Color(0xFF231C19), surfaceContainerHigh = Color(0xFF2E2623), surfaceContainerHighest = Color(0xFF39302D),
-    surfaceVariant = Color(0xFF53433D), outline = Color(0xFFA08D85), outlineVariant = Color(0xFF53433D), onSurface = Color(0xFFF0DFD9), onSurfaceVariant = Color(0xFFD8C2BA),
+    primary = Color(0xFFFF8FBF), onPrimary = Color(0xFF4A0026), primaryContainer = Color(0xFF6B1F42), onPrimaryContainer = Color(0xFFFFD9E6),
+    secondary = Color(0xFFE7B7CA), onSecondary = Color(0xFF45202F), secondaryContainer = Color(0xFF5E3547), onSecondaryContainer = Color(0xFFFFD9E6), tertiary = Color(0xFFFF8FBF),
+    background = Color(0xFF161013), surface = Color(0xFF161013), surfaceContainerLow = Color(0xFF1E161A), surfaceContainer = Color(0xFF251B20), surfaceContainerHigh = Color(0xFF30242A), surfaceContainerHighest = Color(0xFF3C2E35),
+    surfaceVariant = Color(0xFF54414A), outline = Color(0xFFA28995), outlineVariant = Color(0xFF54414A), onSurface = Color(0xFFF1DEE6), onSurfaceVariant = Color(0xFFD9BFCA),
 )
+
+private val BAND = listOf(Color(0x00FFB3A7), Color(0x99FFB3A7), Color(0x99FFE0A3), Color(0x99BFEBC0), Color(0x99B5D8FF), Color(0x99D6C2FF), Color(0x00D6C2FF))
+
+/** Een zachte regenboog die een keer voorbijglijdt. Enkel als versiering, dus nooit om iets te vertellen. */
+@Composable
+fun Modifier.glow(shape: Shape): Modifier {
+    val at = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { at.animateTo(1f, tween(1800, delayMillis = 400, easing = LinearEasing)) }
+    return clip(shape).drawWithContent {
+        drawContent()
+        val t = at.value
+        if (t <= 0f || t >= 1f) return@drawWithContent
+        val wide = size.width * 0.5f
+        drawImage(Band, dstOffset = IntOffset((-wide + (size.width + wide) * t).roundToInt(), 0), dstSize = IntSize(wide.roundToInt(), size.height.roundToInt()))
+    }
+}
+
+/** Een keer vooraf getekend; daarna schuift enkel het plaatje nog. */
+private val Band by lazy {
+    val n = 96
+    val px = IntArray(n) { i ->
+        val at = i / (n - 1f) * (BAND.size - 1)
+        val k = at.toInt().coerceAtMost(BAND.size - 2)
+        lerp(BAND[k], BAND[k + 1], at - k).toArgb()
+    }
+    Bitmap.createBitmap(px, n, 1, Bitmap.Config.ARGB_8888).asImageBitmap()
+}
+
+/** De hoofdknop van een scherm. */
+@Composable
+fun GlowButton(text: String, modifier: Modifier = Modifier, onClick: () -> Unit) = Button(onClick, modifier.fillMaxWidth().glow(ButtonDefaults.shape)) { Text(text) }
 
 @Composable
 fun CorunnerTheme(content: @Composable () -> Unit) = MaterialTheme(if (isSystemInDarkTheme()) Dark else Light, content = content)

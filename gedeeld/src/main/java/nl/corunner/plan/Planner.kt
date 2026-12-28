@@ -12,6 +12,9 @@ import kotlin.math.roundToInt
 /**
  * Stelt het schema op met vaste, bekende regels: rustig opbouwen (hoogstens zo'n 8% per week), elke vierde week minder,
  * een lange loop per week, hoogstens een of twee snelle trainingen met rust ertussen, en afbouwen voor de wedstrijd.
+ *
+ * Rustige en lange lopen gaan op tijd en hartslag; kilometers zijn er enkel om mee te rekenen. Geen training duurt meer dan 10%
+ * langer dan je langste van de 30 dagen ervoor: daarboven stijgt het risico op een blessure (BJSM 2025, 5205 lopers).
  */
 class Planner(private val setup: Setup, private val level: Level) {
     private val days = setup.days.sorted()
@@ -22,15 +25,23 @@ class Planner(private val setup: Setup, private val level: Level) {
     private val hilly = race?.course == Course.HILLY
     private lateinit var made: LocalDate
 
+    /** Wat er al gepland is, om de opbouw te bewaken. */
+    private val earlier = ArrayList<Session>()
+
     private class Week(val km: Double, val long: Double, val stage: Int?)
 
     fun build(from: LocalDate): List<Session> {
         made = from
+        earlier.clear()
         val first = from.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val count = if (race != null) (ChronoUnit.WEEKS.between(first, race.date).toInt() + 1).coerceAtLeast(1) else OPEN_WEEKS
         val weeks = volumes(count)
         val out = ArrayList<Session>()
-        weeks.forEachIndexed { i, w -> out += week(first.plusWeeks(i.toLong()), i, count, w) }
+        weeks.forEachIndexed { i, w ->
+            val new = week(first.plusWeeks(i.toLong()), i, count, w)
+            out += new
+            earlier += new.filter { it.kind != Kind.RACE && it.date >= from }
+        }
         return out.filter { it.date >= from }.sortedBy { it.date }
     }
 
@@ -118,7 +129,7 @@ class Planner(private val setup: Setup, private val level: Level) {
         if (main != null) {
             // Wedstrijdweek: enkel nog kort en rustig, en de dag ervoor niets.
             val rest = days.map(::date).filter { it < main.date.minusDays(1) }
-            rest.forEach { out += easy(it, (w.km / maxOf(2, rest.size)).coerceIn(2.5, 7.0)) }
+            rest.forEach { out += easy(it, (w.km / maxOf(2, rest.size)).coerceIn(2.5, 7.0) * level.easy) }
             return out
         }
         val afterRace = setup.tune.any { it.date in monday.minusDays(7)..monday.minusDays(1) }
@@ -136,7 +147,7 @@ class Planner(private val setup: Setup, private val level: Level) {
             km -= s.distanceM / 1000.0
         }
         val others = free.filter { it != long && it !in quality }
-        others.forEach { out += easy(date(it), minOf(km / others.size, w.long.takeIf { l -> l > 3 } ?: 99.0)) }
+        others.forEach { out += easy(date(it), minOf(km / others.size, w.long.takeIf { l -> l > 3 } ?: 99.0) * level.easy) }
         return out
     }
 
@@ -167,20 +178,45 @@ class Planner(private val setup: Setup, private val level: Level) {
         return 1 + Hills.extraM(1000, perKm.roundToInt()) / 1000
     }
 
-    /** Naar halve kilometers, en niet langer dan je op een gewone dag tijd hebt. */
-    private fun trim(km: Double, maxMin: Int?, slow: Double): Int {
-        val most = maxMin?.let { it * 60.0 / (level.easy * slow) } ?: 99.0
-        val half = (minOf(km, most) * 2).let { if (km > most) it.toInt() else it.roundToInt() }
-        return half.coerceAtLeast(4) * 500
+    /** Het langste dat op [date] verantwoord is, in seconden. */
+    private fun cap(date: LocalDate): Double {
+        val monday = date.minusDays(date.dayOfWeek.value - 1L)
+        val recent = earlier.filter { it.date < monday && it.date >= date.minusDays(30) }.maxOfOrNull { it.durationSec } ?: 0
+        // Wat je voor het schema al liep, telt de eerste weken mee. Wie van nul komt, begint met een kwartier.
+        val before = if (!::made.isInitialized || ChronoUnit.DAYS.between(made, date) < 30) maxOf(level.baseSec, 15 * 60) else 0
+        return maxOf(recent, before).let { if (it == 0) level.baseSec else it } * 1.1
     }
 
-    fun easy(date: LocalDate, km: Double) = slow(Kind.EASY, date).let { slow -> trim(km, setup.maxMin, slow) to slow }.let { (it, slow) ->
-        Session(id(date), date, Kind.EASY, it, (it * level.easy * slow / 1000).toInt(), hrLow = hr(0.62), hrHigh = hr(0.78), note = "Zo rustig dat je nog vlot kunt praten.")
+    /** Naar vijf minuten. Zou de opbouw daardoor stilvallen, dan naar een hele minuut. */
+    private fun round(sec: Double, most: Double): Int {
+        val near = (sec / 300).roundToInt().coerceAtLeast(3) * 300
+        if (near <= most) return near
+        val five = (most / 300).toInt() * 300
+        return if (most - five > most * 0.05) (most / 60).toInt() * 60 else five
     }
 
-    private fun long(date: LocalDate, km: Double) = trim(km, null, 1.0).let {
-        Session(id(date), date, Kind.LONG, it, (it * level.easy * slow(Kind.LONG, date) / 1000).toInt(), hrLow = hr(0.62), hrHigh = hr(0.80), note = "Rustig tempo. De tijd op je benen telt, niet de snelheid.")
+    private fun timed(date: LocalDate, kind: Kind, sec: Int, slow: Double, note: String) = Session(
+        id(date), date, kind, (sec * 2.0 / (level.easy * slow)).roundToInt().coerceAtLeast(2) * 500, sec, hrLow = hr(0.62), hrHigh = hr(0.70), note = note, hrWarn = hr(0.75),
+    )
+
+    /** Een rustige loop van ongeveer [sec] seconden op vlakke grond, binnen de tijd die je hebt en wat verantwoord is. */
+    fun easy(date: LocalDate, sec: Double): Session {
+        val slow = slow(Kind.EASY, date)
+        return timed(date, Kind.EASY, round(sec * slow, minOf(setup.maxMin * 60.0, cap(date))), slow, "Zo rustig dat je nog vlot kunt praten.")
     }
+
+    private fun long(date: LocalDate, km: Double): Session {
+        val slow = slow(Kind.LONG, date)
+        return timed(date, Kind.LONG, round(km * level.easy * slow, minOf(cap(date), MAX_LONG)), slow, "Rustig, je moet nog kunnen praten. De tijd op je benen telt, niet de snelheid.")
+    }
+
+    /** Korter dan gepland, bijvoorbeeld na pijn of een zware week. */
+    fun shorter(s: Session, part: Double): Session = ((s.durationSec * part / 300).toInt() * 300).coerceAtLeast(900).coerceAtMost(maxOf(s.durationSec, 900)).let {
+        timed(s.date, if (s.kind == Kind.LONG) Kind.LONG else Kind.EASY, it, 1.0, "Zo rustig dat je nog vlot kunt praten.").copy(id = s.id)
+    }
+
+    /** Zet een rustige of lange loop uit een ouder schema om naar minuten en de lagere hartslag. */
+    fun onTime(s: Session): Session = if (!s.timed) s else s.copy(durationSec = (s.durationSec / 300.0).roundToInt().coerceAtLeast(3) * 300, hrLow = hr(0.62), hrHigh = hr(0.70), hrWarn = hr(0.75))
 
     private fun race(r: Race, main: Boolean) = Session(
         id(r.date), r.date, Kind.RACE, r.distanceM, r.targetSec ?: Vdot.predict(level.vdot, r.effortM),
@@ -209,12 +245,14 @@ class Planner(private val setup: Setup, private val level: Level) {
     private fun times(budgetSec: Double, sec: Int, min: Int, max: Int) = (budgetSec / sec).toInt().coerceIn(min, max)
 
     private fun built(date: LocalDate, kind: Kind, repeats: Int, sec: Int, rest: Int, pace: Int?, note: String, hills: Boolean = false): Session {
-        val limit = setup.maxMin * 60
+        val limit = minOf(setup.maxMin * 60.0, cap(date))
         var reps = repeats
         var warm = 600
         fun total() = warm * 2 - 120 + reps * (sec + rest) - rest
         while (total() > limit && reps > 2) reps--
         if (total() > limit) warm = 300
+        // Wie nog maar korte lopen gewoon is, laat de snelle training nog even zitten.
+        if (total() > limit) return easy(date, limit)
         val phases = buildList {
             add(Phase(PhaseType.WARMUP, warm))
             for (r in 1..reps) {
@@ -252,6 +290,7 @@ class Planner(private val setup: Setup, private val level: Level) {
 
     companion object {
         private const val OPEN_WEEKS = 8
+        private const val MAX_LONG = 3 * 3600.0
 
         /** Seconden lopen, seconden wandelen, aantal keer. */
         private val STAGES = listOf(Triple(60, 120, 8), Triple(120, 120, 6), Triple(180, 120, 5), Triple(240, 90, 5), Triple(300, 60, 4), Triple(480, 60, 3), Triple(720, 60, 2))

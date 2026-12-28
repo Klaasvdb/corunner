@@ -19,8 +19,8 @@ android {
         applicationId = "nl.corunner"
         minSdk = 30
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.4.0"
+        versionCode = 6
+        versionName = "0.5.0"
     }
     signingConfigs {
         if (!sleutel.isEmpty) create("vast") {
@@ -57,6 +57,8 @@ dependencies {
     implementation("androidx.wear.compose:compose-navigation:1.7.1")
     implementation("androidx.wear:wear:1.4.0")
     implementation("androidx.wear:wear-ongoing:1.1.0")
+    implementation("androidx.wear.tiles:tiles:1.6.2")
+    implementation("androidx.wear.protolayout:protolayout:1.4.2")
     implementation("androidx.health:health-services-client:1.1.0")
     implementation("androidx.datastore:datastore-preferences:1.2.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-guava:1.10.2")

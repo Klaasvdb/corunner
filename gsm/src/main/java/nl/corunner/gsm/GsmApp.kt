@@ -5,6 +5,7 @@ import android.content.Context
 import app.haaik.core.Bounds
 import app.haaik.core.Brand
 import app.haaik.core.Route
+import app.haaik.core.TilePlan
 import app.haaik.data.AreaStore
 import app.haaik.data.Elevation
 import app.haaik.data.Link
@@ -36,6 +37,7 @@ class GsmApp : Application() {
     val maps by lazy { MapStore(this) }
     val areas by lazy { AreaStore(this, maps) }
     val elevation by lazy { Elevation(maps) }
+    val sync by lazy { Sync(this) }
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val prefs by lazy { getSharedPreferences("kaart", MODE_PRIVATE) }
@@ -57,15 +59,27 @@ class GsmApp : Application() {
         refresh()
     }
 
-    /** Zet de trainingen van de komende week klaar voor het horloge. Zonder schema gaat er een lege lijst. */
+    /** Zet de trainingen van deze en volgende week klaar voor het horloge, met je lussen en meldingen. Zonder schema gaat er een lege lijst. */
     suspend fun refresh() {
         val d = plans.load()
         Reminders.schedule(this, d)
         val today = LocalDate.now()
         val coach = d.plan?.let { Coach(it, trainings.load(), d.verdicts, today) }
-        val week = d.plan?.sessions.orEmpty().filter { it.date in today..today.plusDays(7) && it.id !in coach!!.done }
-        attempt { RunLink.sendSchema(this, WatchPlan(d.plan?.setup?.maxHr ?: 0, week).write()) }
+        val monday = today.minusDays(today.dayOfWeek.value - 1L)
+        val near = d.plan?.sessions.orEmpty().filter { it.date in monday..monday.plusDays(13) }
+        val ids = near.map { it.id }.toSet()
+        val copy = WatchPlan(d.plan?.setup?.maxHr ?: 0, near, coach?.done?.keys.orEmpty().intersect(ids), d.loops.filterKeys { it in ids }.mapValues { it.value.route }, d.alerts)
+        attempt { RunLink.sendSchema(this, copy.write()) }
+        sync.soon()
     }
+
+    /** Stuurt een route met de kaart eromheen; ze blijft klaarstaan tot het horloge in de buurt is. */
+    suspend fun toWatch(route: Route): Boolean = attempt {
+        val tiles = TilePlan.corridor(route.line, 500.0)
+        // Zonder internet gaat mee wat er al is; de lus zelf werkt ook zonder kaart.
+        attempt { maps.download(tiles) { _, _ -> } }
+        Link.sendRoute(this, route, maps.pack(tiles))
+    }.isSuccess
 
     /** Waar een training begint: de gekozen lus, anders je eerste vertrekpunt. */
     suspend fun placeFor(session: String): Pair<Double, Double>? {

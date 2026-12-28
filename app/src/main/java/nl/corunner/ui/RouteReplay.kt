@@ -98,11 +98,11 @@ fun RouteReplay(route: List<DoubleArray>, modifier: Modifier = Modifier, duratio
             }
             fun style(w: Float) = Stroke(w, cap = StrokeCap.Round, join = StrokeJoin.Round)
             drawPath(path(line), Color.White.copy(alpha = 0.35f), style = style(stroke))
-            drawPath(path(line.take(index + 1) + runner), RunColor, style = style(stroke * 1.5f))
+            drawPath(path(line.take(index + 1) + runner), Pink, style = style(stroke * 1.5f))
             drawCircle(GoodColor, 4.dp.toPx(), line.first())
             drawCircle(BadColor, 4.dp.toPx(), line.last())
-            drawCircle(RunColor.copy(alpha = 0.3f), 12.dp.toPx(), runner)
-            drawCircle(RunColor, 7.dp.toPx(), runner)
+            drawCircle(Pink.copy(alpha = 0.3f), 12.dp.toPx(), runner)
+            drawCircle(Pink, 7.dp.toPx(), runner)
             drawCircle(Color.White, 3.5.dp.toPx(), runner)
         }
         Column(Modifier.align(Alignment.BottomCenter).padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {

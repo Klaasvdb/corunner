@@ -5,17 +5,29 @@ gedecompileerd en in de emulator doorlopen. Schermafdrukken van het origineel st
 
 ## Schermen
 
-- **Start:** Vrij lopen, Intervallen, Schema, Metronoom, Muziek, Geschiedenis, Instellingen.
-  Tijdens een training staat bovenaan enkel "Terug naar training".
+- **Start:** wat er vandaag op je schema staat, met een grote knop **Start** en je lus. Op een rustdag je week en de volgende training. Daaronder Vrij lopen, Mijn week, Lussen en Meer (eigen intervallen, muziek, metronoom, geschiedenis, instellingen).
+- **Tegel** *Vandaag lopen*: hetzelfde naast je wijzerplaat. *Start* zoekt meteen gps en hartslag.
+- **Lussen:** wat je gsm stuurde, met kaart. Tik of draai aan de kroon voor de volgende.
 - **Voorbereiden:** zoekt gps en hartslag. *Start* begint, terugvegen annuleert.
-- **Training**, vijf pagina's naast elkaar (je begint op de tweede):
-  1. Bediening: pauze, ronde, metronoom aan/uit en ±1 BPM, stop (met bevestiging).
-  2. Hoofdscherm: fase met aftelklok en gekleurde ring, tijd, afstand, tempo, hartslag, cadans.
-  3. Hartslag met zone, gemiddelde en maximum.
-  4. Cijfers: gemiddelden, kcal, stappen, stijging, hoogte, laatste ronde.
-  5. Muziek.
+- **Training**, pagina's naast elkaar (je begint op de tweede): bediening, hoofdscherm, kaart (als je een lus volgt), hartslag, cijfers, muziek.
+  De roze ring toont hoever je bent in je loop of in dit stuk.
 - **Ruststand (ambient):** zwart scherm met fase, uren:minuten, afstand en hartslag.
-- **Samenvatting en geschiedenis:** cijfers, splits, zones en de route die op de kaart wordt afgespeeld (tik = schermvullend).
+- **Einde:** cijfers, *Hoe voelde het?*, pijn, splits, zones en de route die op de kaart wordt afgespeeld (tik = schermvullend).
+
+De regenboog is enkel een korte glans over de hoofdknop en het eindscherm. Hij toont nooit iets wat je moet weten.
+
+## Wat het horloge meldt
+
+| Melding | Wanneer |
+|---|---|
+| Rustiger | hartslag een halve minuut te hoog bij een rustige loop |
+| Iets sneller / Iets trager | tempo wijkt duidelijk af in een snel stuk |
+| Afslag | 2 trillingen links, 3 rechts |
+| Van je lus | je loopt naast de lus, met de afstand erbij |
+| Tijd zit erop | geplande tijd gelopen; je kunt gewoon doorlopen |
+| Elke kilometer | standaard uit |
+
+Aan en uit zetten doe je op de gsm.
 
 ## Regels
 
@@ -30,8 +42,8 @@ gedecompileerd en in de emulator doorlopen. Schermafdrukken van het origineel st
 | Zones | vanaf 50, 60, 70, 80 en 90 % van de maximale hartslag (standaard 190) |
 | Hartslagalarm | trillen en stem, hoogstens elke 30 s |
 | Tempo | gladgestreken (70 % oud, 30 % nieuw); onder 0,6 m/s geen tempo |
-| Ronde per km | automatisch, met tempo en hartslag door de stem |
-| Bewaren | trainingen langer dan 30 s, de laatste 100 |
+| Ronde per km | automatisch; tempo en hartslag door de stem als *Elke kilometer* aan staat |
+| Bewaren | trainingen langer dan 30 s, de laatste 100; eerst volledig naar de opslag, zodat een lege batterij niets beschadigt |
 
 De metingen (afstand, stappen, hartslag, gps, kcal) komen rechtstreeks van Health Services op het horloge.
 

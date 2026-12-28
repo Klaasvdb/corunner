@@ -5,10 +5,10 @@ Vijf tabs, in de stijl van Haaik.
 | Tab | Wat |
 |---|---|
 | **Schema** | Trainen naar een wedstrijd of voor je conditie; zie [SCHEMA.md](SCHEMA.md) |
-| **Kaart** | *Mooie lus*: kies vertrek en afstand (2 tot 32 km), krijg tot drie lussen. *Zelf tekenen*: tik punten aan, de weg ertussen volgt de paden. Highlights, vier achtergrondkaarten |
+| **Kaart** | *Mooie lus*: kies vertrek (van thuis, eerst fietsen of een andere plek) en afstand (2 tot 32 km, per halve kilometer), krijg tot drie lussen. *Zelf tekenen*: tik punten aan, de weg ertussen volgt de paden. Highlights, vier achtergrondkaarten |
 | **Routes** | Bewaarde routes met kaart, hoogteprofiel en verwachte tijd; hernoemen, omkeren, delen als gpx, gpx openen |
 | **Trainingen** | Komen vanzelf van het horloge. Kilometers per week, en per training kaart, tempo, hartslagzones en kilometertijden |
-| **Horloge** | Verbinding, kaartopslag, bronvermelding |
+| **Horloge** | Verbinding, wat er op je horloge staat, meldingen, synchroniseren, kaartopslag, bronvermelding |
 
 ## Routes voor lopers
 
@@ -17,6 +17,10 @@ De routezoeker is die van Haaik ([hoe die werkt](../haaik/docs/MOOIE-ROUTES.md))
 - Trappen tellen vier keer zo zwaar: omlopen is dan meestal beter.
 - **Onverhard** of **Verhard**: een van beide, of geen als het niet uitmaakt. Je keuze wordt onthouden.
 - De verwachte tijd komt uit je laatste tien trainingen van minstens 1,5 km; tot dan 6:30 per km. Een meter klimmen telt als acht meter vlak.
+
+## Meldingen
+
+Alles staat op een plek, bij **Horloge**, **Meldingen**: herinneringen op de gsm, en wat het horloge tijdens het lopen zegt (hartslag, stukken, tempo, afslagen, elke kilometer, stem). *Elke kilometer* staat standaard uit.
 
 ## Trainingen van het horloge
 

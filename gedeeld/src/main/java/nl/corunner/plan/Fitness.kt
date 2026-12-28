@@ -38,8 +38,12 @@ object Vdot {
 }
 
 /** Waar je nu staat. [runs] is het aantal trainingen waaruit dit komt; 0 als je het zelf invulde. */
-data class Level(val weekKm: Double, val longestKm: Double, val vdot: Double, val runs: Int = 0) {
-    val easy get() = Vdot.pace(vdot, 0.66)
+data class Level(val weekKm: Double, val longestKm: Double, val vdot: Double, val runs: Int = 0, /** Je langste loop van de laatste 30 dagen; 0 als die niet bekend is. */ val longestSec: Int = 0) {
+    /** Wat bij een lage hartslag past; trager dan de meeste schema's, en dat is de bedoeling. */
+    val easy get() = Vdot.pace(vdot, 0.60)
+
+    /** Waarvan de opbouw vertrekt. */
+    val baseSec get() = if (longestSec > 0) longestSec else (longestKm * easy).toInt()
     val threshold get() = Vdot.pace(vdot, 0.88)
     val interval get() = Vdot.pace(vdot, 0.975)
 
@@ -85,7 +89,7 @@ data class Level(val weekKm: Double, val longestKm: Double, val vdot: Double, va
             }
             val base = if (weight > 0) maxOf(sum / weight, best) else if (best > 0) best * 1.1 else 27 + weekKm * 0.3
             val loss = ((off - 10).coerceAtLeast(0) * 0.0025).coerceAtMost(0.25)
-            return Level(weekKm, longest, (base * (1 - loss)).coerceIn(MIN, MAX), runs.size)
+            return Level(weekKm, longest, (base * (1 - loss)).coerceIn(MIN, MAX), runs.size, runs.filter { age(it) <= 30 }.maxOfOrNull { (it.activeMs / 1000).toInt() } ?: 0)
         }
 
         const val MIN = 20.0

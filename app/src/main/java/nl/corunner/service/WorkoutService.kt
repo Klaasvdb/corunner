@@ -29,12 +29,17 @@ import androidx.health.services.client.data.ExerciseState
 import androidx.health.services.client.data.ExerciseTrackedStatus
 import androidx.health.services.client.data.ExerciseType
 import androidx.health.services.client.data.ExerciseUpdate
+import androidx.health.services.client.data.LocationAccuracy
 import androidx.health.services.client.data.LocationAvailability
 import androidx.health.services.client.data.WarmUpConfig
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
+import app.haaik.core.CueType
+import app.haaik.core.NavState
+import app.haaik.core.RouteFollower
+import app.haaik.core.WakePlanner
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -57,8 +62,17 @@ import nl.corunner.shared.PhaseType
 import nl.corunner.shared.RouteGeometry
 import nl.corunner.shared.SensorWatch
 import nl.corunner.shared.Split
+import nl.corunner.corunner
 import nl.corunner.data.PlanCopy
+import nl.corunner.plan.Alerts
 import nl.corunner.plan.Session
+import nl.corunner.shared.Pacer
+import nl.corunner.shared.arrow
+import nl.corunner.shared.course
+import nl.corunner.shared.isLeft
+import nl.corunner.tile.TodayTile
+import nl.corunner.workout.Alert
+import nl.corunner.workout.AlertKind
 import nl.corunner.shared.Totals
 import nl.corunner.shared.WorkoutSummary
 import nl.corunner.workout.GpsStatus
@@ -126,6 +140,15 @@ class WorkoutService : LifecycleService() {
     private val zoneMs = LongArray(5)
     private val route = mutableListOf<DoubleArray>()
 
+    // De gekozen lus, en wat er al gemeld is.
+    private var alerts = Alerts()
+    private var follower: RouteFollower? = null
+    private var lastCueAt = -1.0
+    private var wasOff = false
+    private val pacer = Pacer()
+    private var lastFixMs = 0L
+    private var lastFlushMs = 0L
+
     private val state: WorkoutState get() = WorkoutSession.state.value
 
     override fun onCreate() {
@@ -154,10 +177,11 @@ class WorkoutService : LifecycleService() {
                 startInForeground()
                 val intervals = intent.getBooleanExtra(EXTRA_INTERVALS, false)
                 val session = intent.getStringExtra(EXTRA_SESSION)
+                val loop = intent.getStringExtra(EXTRA_ROUTE)
                 resetSession()
                 prepareJob = lifecycleScope.launch {
                     cancelJob?.join()
-                    prepare(intervals, session)
+                    prepare(intervals, session, loop)
                 }
             }
             ACTION_START -> lifecycleScope.launch {
@@ -211,15 +235,26 @@ class WorkoutService : LifecycleService() {
         splits.clear()
         zoneMs.fill(0)
         route.clear()
+        follower = null
+        lastCueAt = -1.0
+        wasOff = false
+        pacer.reset()
+        lastFixMs = 0
+        lastFlushMs = 0
     }
 
-    private suspend fun prepare(own: Boolean, session: String?) {
+    private suspend fun prepare(own: Boolean, session: String?, loop: String?) {
         settings = settingsRepo.current()
+        alerts = PlanCopy.alerts(applicationContext)
+        val way = corunner.routes.get(loop)
+        follower = way?.let { RouteFollower(it) }
+        // De kaart kwam mee van de gsm; daaruit weten we aan welke splitsingen een bocht telt.
+        follower?.let { f -> lifecycleScope.launch { quietly { f.cues = corunner.maps.cues(f.route, false).first } } }
         planned = session?.let { id -> PlanCopy.load(applicationContext)?.sessions?.firstOrNull { it.id == id } }
         val steps = planned?.phases.orEmpty()
         plan = if (steps.isNotEmpty()) IntervalPlan(steps, steps.count { it.type == PhaseType.RUN }) else if (own && planned == null) settings.intervalPlan else null
         val intervals = plan != null
-        voice.enabled = settings.voiceCues
+        voice.enabled = alerts.voice
         metronome.bpm = settings.bpm
         metronome.output = settings.metronomeOutput
         WorkoutSession.update {
@@ -228,6 +263,8 @@ class WorkoutService : LifecycleService() {
                 intervals = intervals,
                 planned = planned,
                 rounds = plan?.repeats ?: 0,
+                route = way,
+                nav = follower?.state,
                 gps = if (hasLocation()) GpsStatus.SEARCHING else GpsStatus.OFF,
                 metronomeOn = settings.metronomeEnabled,
                 bpm = settings.bpm,
@@ -294,7 +331,7 @@ class WorkoutService : LifecycleService() {
                 delay(250)
             }
         }
-        if (plan == null) voice.say(planned?.let { "${it.kind.label} gestart. ${spokenKm(it.distanceM)}" } ?: "Training gestart")
+        if (plan == null) voice.say(planned?.let { if (it.timed) "${it.minutes} minuten rustig lopen" else "${it.kind.label} gestart. ${spokenKm(it.distanceM)}" } ?: "Training gestart")
     }
 
     private suspend fun endExercise() {
@@ -347,9 +384,10 @@ class WorkoutService : LifecycleService() {
             splits = splits.toList(),
             zoneMs = zoneMs.toList(),
             route = route.toList(),
-            sessionId = planned?.id,
+            sessionId = planned?.takeIf { it.counts(s.activeMs(), s.distanceM) }?.id,
         )
-        WorkoutSession.update { it.copy(status = SessionStatus.ENDED, summary = summary, error = reason) }
+        WorkoutSession.update { it.copy(status = SessionStatus.ENDED, summary = summary, error = reason, alert = null) }
+        PlanCopy.pick.value = null
         log.add("Klaar: ${s.distanceM.roundToInt()} m, ${s.steps} stappen, ${summary.activeMs / 1000} s${reason?.let { ", $it" }.orEmpty()}")
         haptics.done()
         if (summary.activeMs > 0) {
@@ -359,6 +397,7 @@ class WorkoutService : LifecycleService() {
             if (summary.activeMs > MIN_SAVED_MS) {
                 try {
                     history.add(summary)
+                    TodayTile.refresh(applicationContext)
                     // Staat klaar tot de gsm in de buurt is; het afsluiten wacht er niet op.
                     launch { quietly { RunLink.send(applicationContext, summary) } }
                 } catch (e: java.io.IOException) {
@@ -455,7 +494,11 @@ class WorkoutService : LifecycleService() {
             val point = doubleArrayOf(it.value.latitude, it.value.longitude)
             if (!restarting) bridge(point)
             route.add(point)
+            lastFixMs = SystemClock.elapsedRealtime()
+            val error = (it.accuracy as? LocationAccuracy)?.horizontalPositionErrorMeters ?: 0.0
+            follower?.update(point[0], point[1], it.timeDurationFromBoot.toMillis(), if (error.isFinite()) error else 0.0)
         }
+        if (lastFixMs > 0) WorkoutSession.update { s -> s.copy(position = route.last().let { it[0] to it[1] }, heading = course(route) ?: s.heading, nav = follower?.state) }
         if (speed != null) {
             // Onder 0,6 m/s sta je zo goed als stil: geen tempo tonen. Anders gladstrijken.
             smoothedPace = if (speed <= 0.6) null else (1000 / speed).let { new -> smoothedPace?.let { it * 0.7 + new * 0.3 } ?: new }
@@ -591,31 +634,89 @@ class WorkoutService : LifecycleService() {
             plan?.let { updateInterval(it, activeMs, s) }
             updateHeartRate(s, now, activeMs)
             planned?.let { guide(it, s, now, activeMs) }
+            keepPace(s, activeMs)
+            follower?.let { navigate(it.state, s) }
+            keepFresh(s)
             val km = (s.distanceM / 1000).toInt()
             if (km > lastAutoKm) {
                 lastAutoKm = km
-                if (settings.autoLapKm) recordLap(auto = true)
+                recordLap(auto = true)
             }
         }
         updateMetronome()
         guard()
     }
 
-    /** Een duurloop uit het schema: seint als de afstand erop zit, en als je hartslag een halve minuut te hoog blijft. */
+    /** Trilt, zegt het, en zet het even groot in beeld. */
+    private fun alert(a: Alert, say: String, buzz: () -> Unit) {
+        WorkoutSession.update { it.copy(alert = a) }
+        buzz()
+        voice.say(say)
+    }
+
+    /** Tijdens een snel stuk met een doeltempo: te snel of te traag. */
+    private fun keepPace(s: WorkoutState, activeMs: Long) {
+        val pos = s.interval ?: return
+        val goal = pos.phase.paceSec
+        if (!alerts.pace || pos.phase.type != PhaseType.RUN || goal == null) return pacer.reset()
+        val advice = pacer.check(activeMs, (pos.progress * pos.phase.durationSec * 1000).toLong(), s.currentPaceSecPerKm, goal) ?: return
+        val now = Format.pace(s.currentPaceSecPerKm)
+        alert(Alert(AlertKind.PACE, advice.title, "$now · doel ${Format.pace(goal.toDouble())}"), "${advice.title}. Doel ${Format.spokenPace(goal.toDouble())}", haptics::alert)
+    }
+
+    /** De lus: een seintje net voor een bocht, en als je er tien seconden naast loopt. */
+    private fun navigate(nav: NavState, s: WorkoutState) {
+        if (!alerts.turns || !nav.joined || nav.arrived) return
+        if (nav.offRoute != wasOff) {
+            wasOff = nav.offRoute
+            if (nav.offRoute) alert(Alert(AlertKind.LOST, "Van je lus", "${nav.offsetM.roundToInt()} m ernaast", "Kijk op de kaart"), "Je bent van je lus af", haptics::lost)
+            else {
+                haptics.lap()
+                voice.say("Terug op je lus")
+            }
+            return
+        }
+        val cue = nav.nextCue ?: return
+        if (nav.offRoute || cue.type == CueType.POINT || cue.atM == lastCueAt || nav.toCueM > WakePlanner.leadM(speed(s))) return
+        lastCueAt = cue.atM
+        val m = (nav.toCueM / 10).roundToInt() * 10
+        alert(Alert(AlertKind.TURN, "${cue.arrow} $m m", cue.text), "Over $m meter ${cue.text.lowercase()}") { if (cue.isLeft) haptics.left() else haptics.right() }
+    }
+
+    private fun speed(s: WorkoutState) = s.currentPaceSecPerKm?.let { 1000 / it } ?: 2.8
+
+    /**
+     * Met het scherm uit spaart Health Services zijn metingen op. Wie een lus of een tempo volgt, heeft daar niets aan: dan
+     * vragen we ze zelf op, net voor de volgende bocht en anders om de twintig seconden.
+     */
+    private fun keepFresh(s: WorkoutState) {
+        val nav = follower?.state
+        val every = when {
+            nav != null && alerts.turns && !nav.arrived -> if (nav.offRoute || !nav.joined) 8.0 else if (nav.nextCue == null) 20.0 else ((nav.toCueM - WakePlanner.leadM(speed(s))) / speed(s)).coerceIn(4.0, 20.0)
+            alerts.pace && s.interval?.phase?.paceSec != null -> 6.0
+            else -> return
+        } * 1000
+        val now = SystemClock.elapsedRealtime()
+        if (now - maxOf(lastFixMs, lastFlushMs) < every || rescueJob?.isActive == true) return
+        lastFlushMs = now
+        attempt("Verversen") { client.flushAsync().await() }
+    }
+
+    /** Een duurloop uit het schema: seint als de tijd erop zit, en als je hartslag een halve minuut te hoog blijft. */
     private fun guide(session: Session, s: WorkoutState, now: Long, activeMs: Long) {
         if (session.phases.isNotEmpty()) return
-        if (!reached && s.distanceM >= session.distanceM) {
+        if (!reached && if (session.timed) activeMs >= session.durationSec * 1000L else s.distanceM >= session.distanceM) {
             reached = true
-            haptics.done()
-            voice.say("${spokenKm(session.distanceM)} gelopen. Goed gedaan!")
+            val far = if (session.timed) "${session.minutes} min" else "${Format.km(session.distanceM.toDouble())} km"
+            alert(Alert(AlertKind.DONE, "Goed gedaan!", "$far zit erop"), "${if (session.timed) "${session.minutes} minuten" else spokenKm(session.distanceM)} gelopen. Goed gedaan!", haptics::done)
         }
-        val high = session.hrHigh ?: return
+        if (!alerts.heartRate) return
+        val high = session.hrWarn ?: session.hrHigh ?: return
         val hr = s.heartRate
         if (hr == null || hr <= high) warmHrMs = activeMs
         else if (activeMs - warmHrMs > SLOW_DOWN_MS && now - lastHrAlertMs > HR_ALERT_INTERVAL_MS) {
             lastHrAlertMs = now
-            haptics.alert()
-            voice.say("Rustiger. Hartslag $hr, blijf onder $high")
+            alert(Alert(AlertKind.HEART, "Rustiger", "$hr · blijf onder $high", "Kun je nog praten?"), "Rustiger. Hartslag $hr. Kun je nog praten?", haptics::alert)
         }
     }
 
@@ -636,7 +737,7 @@ class WorkoutService : LifecycleService() {
             lastPhaseIndex = pos.index
             lastCountdown = -1
         }
-        if (settings.countdownBeeps && pos.remainingSec in 1..3 && pos.remainingSec != lastCountdown) {
+        if (alerts.phases && pos.remainingSec in 1..3 && pos.remainingSec != lastCountdown) {
             lastCountdown = pos.remainingSec
             voice.beep()
             haptics.countdown()
@@ -646,8 +747,10 @@ class WorkoutService : LifecycleService() {
 
     private fun onPhaseChange(pos: PhasePosition, plan: IntervalPlan) {
         val phase = pos.phase
+        pacer.reset()
+        if (!alerts.phases) return
         if (phase.type == PhaseType.RUN) haptics.runStart() else haptics.walkStart()
-        if (settings.countdownBeeps) voice.beep(long = true)
+        voice.beep(long = true)
         val round = if (phase.type == PhaseType.RUN) ", ronde ${phase.round} van ${plan.repeats}" else ""
         val pace = phase.paceSec?.let { ". Tempo ${Format.spokenPace(it.toDouble())}" }.orEmpty()
         voice.say("${phase.type.label}$round. ${Format.spokenDuration(phase.durationSec * 1000L)}$pace")
@@ -661,8 +764,7 @@ class WorkoutService : LifecycleService() {
         if (zone > 0) zoneMs[zone - 1] += elapsed
         if (settings.hrAlertEnabled && hr > settings.hrAlertBpm && now - lastHrAlertMs > HR_ALERT_INTERVAL_MS) {
             lastHrAlertMs = now
-            haptics.alert()
-            voice.say("Hartslag te hoog, $hr")
+            alert(Alert(AlertKind.HEART, "Rustiger", "$hr · alarm boven ${settings.hrAlertBpm}"), "Hartslag te hoog, $hr", haptics::alert)
         }
     }
 
@@ -682,6 +784,8 @@ class WorkoutService : LifecycleService() {
         lapHrSum = 0
         lapHrCount = 0
         WorkoutSession.update { it.copy(laps = it.laps + lap) }
+        // De tijd per kilometer wordt altijd bewaard, maar enkel gemeld als je dat wil.
+        if (auto && !alerts.perKm) return
         haptics.lap()
         val name = if (auto) "Kilometer $lastAutoKm" else "Ronde ${lap.number}"
         val pace = if (distance > 50) ". Tempo ${Format.spokenPace(durationMs / distance)}" else ""
@@ -785,7 +889,7 @@ class WorkoutService : LifecycleService() {
         private const val RESTART_END_MS = 6000L
         private const val MAX_RUN_SPEED = 7.0
         private const val NO_DATA = "Geen metingen, ik herstel…"
-        private const val HR_ALERT_INTERVAL_MS = 30_000L
+        private const val HR_ALERT_INTERVAL_MS = 60_000L
         private const val SLOW_DOWN_MS = 30_000L
 
         private const val ACTION_PREPARE = "nl.corunner.PREPARE"
@@ -799,6 +903,7 @@ class WorkoutService : LifecycleService() {
         private const val ACTION_SET_BPM = "nl.corunner.SET_BPM"
         private const val EXTRA_INTERVALS = "intervals"
         private const val EXTRA_SESSION = "sessie"
+        private const val EXTRA_ROUTE = "lus"
         private const val EXTRA_BPM = "bpm"
 
         private val HEART_RATE_TYPES: Set<DataType<*, *>> = setOf(DataType.HEART_RATE_BPM, DataType.HEART_RATE_BPM_STATS)
@@ -811,9 +916,9 @@ class WorkoutService : LifecycleService() {
         val heartRatePermission: String =
             if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS
 
-        fun prepare(context: Context, intervals: Boolean, session: String? = null) {
+        fun prepare(context: Context, intervals: Boolean, session: String? = null, route: String? = null) {
             WorkoutSession.reset()
-            ContextCompat.startForegroundService(context, intent(context, ACTION_PREPARE).putExtra(EXTRA_INTERVALS, intervals).putExtra(EXTRA_SESSION, session))
+            ContextCompat.startForegroundService(context, intent(context, ACTION_PREPARE).putExtra(EXTRA_INTERVALS, intervals).putExtra(EXTRA_SESSION, session).putExtra(EXTRA_ROUTE, route))
         }
 
         fun start(context: Context) = send(context, ACTION_START)

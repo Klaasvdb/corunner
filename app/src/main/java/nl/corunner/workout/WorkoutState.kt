@@ -1,5 +1,7 @@
 package nl.corunner.workout
 
+import app.haaik.core.NavState
+import app.haaik.core.Route
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -20,12 +22,26 @@ enum class GpsStatus(val label: String) {
 
 data class Lap(val number: Int, val durationMs: Long, val distanceM: Double, val auto: Boolean)
 
+enum class AlertKind { HEART, PACE, DONE, TURN, LOST }
+
+/** Komt enkele seconden groot in beeld, naast het trillen en de stem. */
+data class Alert(val kind: AlertKind, val title: String, val line: String, val question: String? = null, val atMs: Long = System.currentTimeMillis()) {
+    fun shows(now: Long) = now - atMs < 8000
+}
+
 data class WorkoutState(
     val status: SessionStatus = SessionStatus.IDLE,
     val intervals: Boolean = false,
     /** De training uit het schema die je nu loopt. */
     val planned: Session? = null,
     val rounds: Int = 0,
+    /** De lus die je volgt. */
+    val route: Route? = null,
+    val nav: NavState? = null,
+    val position: Pair<Double, Double>? = null,
+    /** Looprichting in graden, of null zolang die niet duidelijk is. */
+    val heading: Float? = null,
+    val alert: Alert? = null,
     /** Actieve tijd op het moment [checkpointWallMs]; de klok loopt van daaruit door. */
     val activeMsAtCheckpoint: Long = 0,
     val checkpointWallMs: Long = 0,

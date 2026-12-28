@@ -1,6 +1,7 @@
 package nl.corunner.gsm.ui
 
 import android.Manifest
+import android.content.Context
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -68,6 +69,7 @@ import nl.corunner.gsm.LoopTask
 import nl.corunner.gsm.PlanData
 import nl.corunner.gsm.phone
 import nl.corunner.plan.Aim
+import nl.corunner.plan.Alerts
 import nl.corunner.plan.ClimbGoal
 import nl.corunner.plan.Coach
 import nl.corunner.plan.Course
@@ -120,7 +122,7 @@ private fun rememberData(): Pair<PlanData, List<WorkoutSummary>>? {
 // --- Overzicht ------------------------------------------------------------------------------------------------------
 
 @Composable
-fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit) {
+fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, toMap: () -> Unit) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { context.phone.askTrainings() }
     var stopping by remember { mutableStateOf(false) }
@@ -134,7 +136,7 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit) {
             Column(Modifier.padding(p).padding(24.dp), Arrangement.spacedBy(12.dp)) {
                 Text("Train naar je doel toe", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 Text("Kies een wedstrijd, of werk gewoon aan je conditie. Corunner maakt een schema op maat van je trainingen, zet elke training klaar op je horloge en zoekt er lussen bij.")
-                Button(make, Modifier.fillMaxWidth()) { Text("Maak een schema") }
+                GlowButton("Maak een schema", onClick = make)
             }
             return@Page
         }
@@ -177,12 +179,16 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit) {
             }
             coach.next?.let { s ->
                 item {
-                    Card({ open(s.id) }, Modifier.fillMaxWidth()) {
+                    val here = data.loops[s.id]
+                    Card({ open(s.id) }, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
                         Column(Modifier.padding(16.dp)) {
                             Text(if (s.date == today) "Vandaag" else if (s.date == today.plusDays(1)) "Morgen" else s.date.format(LONG_DATE), color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                            Text("${s.kind.label} · ${km(s.distanceM)}", style = MaterialTheme.typography.titleLarge)
-                            Soft(s.note)
-                            Soft(if (data.loops[s.id] != null) "Lus gekozen" else "Tik voor details en een lus", Modifier.padding(top = 4.dp))
+                            Text(s.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                            Soft(s.detail + s.hrHigh?.let { " · hartslag tot $it" }.orEmpty())
+                            if (s.kind != Kind.RACE) {
+                                if (here != null) Soft("Lus gekozen", Modifier.padding(top = 4.dp))
+                                else GlowButton("Zoek een lus", Modifier.padding(top = 10.dp)) { search(context, plan, s, toMap) }
+                            }
                         }
                     }
                 }
@@ -193,7 +199,7 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit) {
                     val now = today in monday..monday.plusDays(6)
                     Row(Modifier.fillMaxWidth().padding(top = 14.dp), Arrangement.SpaceBetween) {
                         Text(if (now) "Deze week" else "Week van ${monday.format(DateTimeFormatter.ofPattern("d MMMM", dutch))}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Soft(km(list.sumOf { it.distanceM }))
+                        Soft(Fmt.hours(list.sumOf { it.durationSec } * 1000L))
                     }
                 }
                 items(list, { "s" + it.id }) { s -> Line(s, coach, today, data.loops[s.id] != null) { open(s.id) } }
@@ -239,8 +245,8 @@ private fun Differences(old: Plan, new: Plan, today: LocalDate) {
     val span = today..today.plusDays(13)
     val a = old.sessions.filter { it.date in span }.associateBy { it.date }
     val b = new.sessions.filter { it.date in span }.associateBy { it.date }
-    fun text(s: Session?) = s?.let { "${it.kind.label.lowercase()} ${km(it.distanceM)}" } ?: "rust"
-    val changed = (a.keys + b.keys).sorted().filter { a[it]?.let { s -> s.kind to s.distanceM } != b[it]?.let { s -> s.kind to s.distanceM } }
+    fun text(s: Session?) = s?.let { if (it.timed) it.title else "${it.title.lowercase()} ${it.minutes} min" } ?: "rust"
+    val changed = (a.keys + b.keys).sorted().filter { a[it]?.let { s -> s.kind to s.durationSec } != b[it]?.let { s -> s.kind to s.durationSec } }
     changed.take(5).forEach { d -> Text("${d.format(SHORT_DAY)}: ${text(a[d])} → ${text(b[d])}", style = MaterialTheme.typography.bodyMedium) }
     if (changed.size > 5) Soft("en nog ${changed.size - 5} wijzigingen in de komende twee weken")
     if (changed.isEmpty()) Soft("De komende twee weken veranderen enkel de tempo's.")
@@ -251,19 +257,20 @@ private fun Line(s: Session, coach: Coach, today: LocalDate, loop: Boolean, open
     Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
 ) {
     val done = coach.done[s.id]
-    val color = when {
-        done != null -> MaterialTheme.colorScheme.tertiary
-        s.kind.hard -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.outline
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.size(42.dp).clip(CircleShape).background(if (done != null) c.primary else c.primaryContainer), Alignment.Center) {
+        Text(DAY_NAMES[s.date.dayOfWeek.value - 1].lowercase(), color = if (done != null) c.onPrimary else c.onPrimaryContainer, fontWeight = FontWeight.SemiBold)
     }
-    Text(s.date.format(SHORT_DAY), Modifier.size(width = 72.dp, height = 24.dp), fontWeight = if (s.date == today) FontWeight.Bold else null)
-    Box(Modifier.size(10.dp).clip(CircleShape).background(color))
     Column(Modifier.weight(1f)) {
-        Text(s.kind.label)
-        val state = if (done != null) "Gelopen: ${Fmt.dist(done.distanceM)}" else if (coach.missed(s)) "Niet gelopen" else if (loop) "Lus gekozen" else null
-        if (state != null) Soft(state)
+        Text(s.title, fontWeight = FontWeight.SemiBold)
+        val state = when {
+            done != null -> "Gelopen: ${Format.duration(done.activeMs)} · ${Fmt.dist(done.distanceM)}"
+            coach.missed(s) -> "Niet gelopen"
+            else -> listOfNotNull(s.detail, if (s.date == today) "vandaag" else null, if (loop) "lus gekozen" else null).joinToString(" · ")
+        }
+        Soft(state)
     }
-    Text(km(s.distanceM), fontWeight = FontWeight.SemiBold)
+    Soft("${s.date.dayOfMonth}/${s.date.monthValue}")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -297,15 +304,16 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
     val soon = s.date in today..today.plusDays(7) && run == null
     val weather by produceState<Weather?>(null, s.date, route?.id, starts) { value = if (soon) context.phone.placeFor(s.id)?.let { Forecast.on(s.date, it.first, it.second) } else null }
     fun change(edit: (PlanData) -> PlanData) = context.phone.scope.launch { context.phone.change(edit) }
-    Page(s.kind.label, back) { p ->
+    Page(s.title, back) { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Soft(s.date.format(LONG_DATE).replaceFirstChar { it.uppercase() } + if (coach.missed(s)) " · niet gelopen" else "")
             Figures(
-                km(s.distanceM) to "afstand", Fmt.hours(s.durationSec * 1000L) to "ongeveer",
+                Fmt.hours(s.durationSec * 1000L) to if (s.kind == Kind.RACE) "ongeveer" else "tijd", (if (s.timed) "± ${km(s.distanceM)}" else km(s.distanceM)) to "afstand",
                 (if (s.hrLow != null) "${s.hrLow}–${s.hrHigh}" else s.paceSec?.let { Format.pace(it.toDouble()) } ?: if (s.hills) "op gevoel" else "rustig") to if (s.hrLow != null) "hartslag" else if (s.paceSec != null) "min per km" else "tempo",
                 modifier = Modifier.padding(vertical = 14.dp),
             )
             Text(s.note)
+            s.hrWarn?.let { Soft("De tijd en je hartslag tellen, niet de kilometers. Boven $it zegt je horloge dat het rustiger mag.", Modifier.padding(top = 4.dp)) }
             if (s.phases.isNotEmpty()) {
                 Title("Opbouw")
                 Steps(s)
@@ -344,12 +352,8 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
                         }
                         if (choice.bikeM > 0) TextButton({ bikeTo(context, route.line.lat[0], route.line.lon[0]) }) { Text("Fiets naar het vertrekpunt") }
                     }
-                    val find = {
-                        val easy = !s.kind.hard
-                        context.phone.loop.value = LoopTask(s.id, "${s.kind.label.lowercase()} van ${s.date.format(SHORT_DAY)}", (s.distanceM / 1000f).roundToInt().toFloat().coerceIn(2f, 32f), easy, goal)
-                        toMap()
-                    }
-                    if (route == null) Button(find, Modifier.fillMaxWidth()) { Text("Zoek een lus van ${km(s.distanceM)}") } else OutlinedButton(find, Modifier.fillMaxWidth()) { Text("Zoek een andere lus") }
+                    val find = { search(context, plan, s, toMap) }
+                    if (route == null) GlowButton("Zoek een lus van ${km(s.distanceM)}", onClick = find) else OutlinedButton(find, Modifier.fillMaxWidth()) { Text("Zoek een andere lus") }
                     Title("Aanpassen")
                     val taken = plan.sessions.map { it.date }.toSet()
                     fun shift(to: LocalDate) = change { d -> d.copy(plan = d.plan?.let { pl -> pl.copy(sessions = pl.sessions.map { if (it.id == s.id) it.copy(date = to) else it }.sortedBy { it.date }) }) }
@@ -362,6 +366,12 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
             }
         }
     }
+}
+
+/** Naar de kaart, om een lus voor deze training te zoeken. */
+private fun search(context: Context, plan: Plan, s: Session, toMap: () -> Unit) {
+    context.phone.loop.value = LoopTask(s.id, "${s.title.lowercase()} op ${s.date.format(SHORT_DAY)}", ((s.distanceM / 500f).roundToInt() / 2f).coerceIn(2f, 32f), !s.kind.hard, Hills.goal(plan.setup, s, plan.made))
+    toMap()
 }
 
 /** Wat de lusmaker met hoogte doet voor deze training. */
@@ -530,10 +540,10 @@ fun PlanSetupScreen(done: () -> Unit) {
             }
             Soft("Heb je een blessure, hartklachten of een andere twijfel over je gezondheid, praat dan eerst met je dokter.", Modifier.padding(top = 14.dp))
             error?.let { Text(it, Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.error) }
-            Button({
+            GlowButton("Maak schema", Modifier.padding(top = 12.dp)) {
                 make()
                 if (error == null && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-            }, Modifier.fillMaxWidth().padding(top = 12.dp)) { Text("Maak schema") }
+            }
         }
     }
     if (adding) {
@@ -599,21 +609,16 @@ private fun DateButton(date: LocalDate?, empty: String, modifier: Modifier, set:
 // --- Instellingen ---------------------------------------------------------------------------------------------------
 
 @Composable
-fun PlanSettingsScreen(back: () -> Unit) {
+fun PlanSettingsScreen(back: () -> Unit, alerts: () -> Unit) {
     val context = LocalContext.current
     val data = rememberData()?.first ?: return Page("Instellingen", back) { }
     val starts by context.phone.plans.starts.collectAsState()
     fun change(edit: (PlanData) -> PlanData) = context.phone.scope.launch { context.phone.change(edit) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) context.phone.notice.value = "Zet meldingen voor Corunner aan bij de instellingen van je telefoon" }
-    fun ask(on: Boolean) {
-        if (on && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-    }
     Page("Instellingen", back) { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
-            Title("Herinneringen")
-            Reminder("De avond ervoor", data.eveBefore, data.eveAt, { on -> ask(on); change { it.copy(eveBefore = on) } }) { m -> change { it.copy(eveAt = m) } }
-            Reminder("Op de dag zelf", data.sameDay, data.dayAt, { on -> ask(on); change { it.copy(sameDay = on) } }) { m -> change { it.copy(dayAt = m) } }
-            Soft("Met het weer erbij als je een lus of vertrekpunt hebt. Het tijdstip kan enkele minuten schuiven.")
+            Title("Meldingen")
+            Soft("Herinneringen en alles wat je horloge tijdens het lopen zegt.")
+            OutlinedButton(alerts, Modifier.padding(top = 6.dp)) { Text("Stel meldingen in") }
             data.plan?.setup?.takeIf { it.aim == Aim.RACE && it.race != null && it.race?.course != Course.HILLY }?.let { s ->
                 Title("Hoogtemeters")
                 Steep(s.steep) { on -> change { d -> d.copy(plan = d.plan?.let { it.copy(setup = it.setup.copy(steep = on)) }) } }
@@ -632,9 +637,50 @@ fun PlanSettingsScreen(back: () -> Unit) {
                     TextButton({ context.phone.scope.launch { context.phone.plans.saveStarts(starts - s) } }) { Text("Wis") }
                 }
             }
-            Soft("Deze blijven op je telefoon en gaan niet mee in een back-up. Een kaart- of weerdienst krijgt wel het gebied te zien waarin je zoekt; de weerdienst op tien kilometer nauwkeurig.", Modifier.padding(top = 6.dp))
+            Soft("Deze blijven op je telefoon en gaan niet mee in een back-up of naar je server. Een kaart- of weerdienst krijgt wel het gebied te zien waarin je zoekt; de weerdienst op tien kilometer nauwkeurig.", Modifier.padding(top = 6.dp))
         }
     }
+}
+
+/** Alle meldingen van gsm en horloge op een plek. */
+@Composable
+fun AlertsScreen(back: () -> Unit) {
+    val context = LocalContext.current
+    val data = rememberData()?.first ?: return Page("Meldingen", back) { }
+    fun change(edit: (PlanData) -> PlanData) = context.phone.scope.launch { context.phone.change(edit) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (!ok) context.phone.notice.value = "Zet meldingen voor Corunner aan bij de instellingen van je telefoon" }
+    fun ask(on: Boolean) {
+        if (on && Build.VERSION.SDK_INT >= 33) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+    fun set(edit: (Alerts) -> Alerts) = change { it.copy(alerts = edit(it.alerts)) }
+    val a = data.alerts
+    Page("Meldingen", back) { p ->
+        Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Title("Herinnering op je gsm")
+            Reminder("De avond ervoor", data.eveBefore, data.eveAt, { on -> ask(on); change { it.copy(eveBefore = on) } }) { m -> change { it.copy(eveAt = m) } }
+            Reminder("Op de dag zelf", data.sameDay, data.dayAt, { on -> ask(on); change { it.copy(sameDay = on) } }) { m -> change { it.copy(dayAt = m) } }
+            Soft("Met het weer erbij als je een lus of vertrekpunt hebt. Het tijdstip kan enkele minuten schuiven.")
+            Title("Tijdens het lopen")
+            Option("Hartslag te hoog", "rustige en lange lopen", a.heartRate) { on -> set { it.copy(heartRate = on) } }
+            Option("Nieuw stuk bij intervallen", "en de laatste 3 seconden", a.phases) { on -> set { it.copy(phases = on) } }
+            Option("Tempo te snel of te traag", "alleen bij snelle stukken", a.pace) { on -> set { it.copy(pace = on) } }
+            Option("Afslag op je lus", "en als je van de lus afwijkt", a.turns) { on -> set { it.copy(turns = on) } }
+            Option("Elke kilometer", null, a.perKm) { on -> set { it.copy(perKm = on) } }
+            Option("Stem", "naast trillen", a.voice) { on -> set { it.copy(voice = on) } }
+            Soft("Als je tijd erop zit, krijg je altijd een seintje. Wijzigingen gaan vanzelf naar je horloge en gelden vanaf de volgende training.", Modifier.padding(top = 10.dp))
+        }
+    }
+}
+
+@Composable
+private fun Option(label: String, about: String?, on: Boolean, set: (Boolean) -> Unit) = Row(
+    Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = set).padding(vertical = 6.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Text(label)
+        if (about != null) Soft(about)
+    }
+    Switch(on, null)
 }
 
 @Composable

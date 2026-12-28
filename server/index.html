@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="nl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>Corunner</title>
+<style>
+:root{color-scheme:light dark;--bg:#fff7fa;--card:#ffe3ee;--ink:#22171c;--soft:#6b5660;--pink:#c2186b;--on:#fff;--line:#ecd3de}
+@media(prefers-color-scheme:dark){:root{--bg:#161013;--card:#35222b;--ink:#f5e4eb;--soft:#cdb7c1;--pink:#ff8fbf;--on:#2b0014;--line:#4a333e}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:24px 16px 60px}h1{margin:0 0 4px;font-size:28px}h2{font-size:18px;margin:32px 0 8px}
+p{margin:6px 0}.soft{color:var(--soft)}.card{background:var(--card);border-radius:18px;padding:16px;margin-top:16px}
+form{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}label{flex:1 1 130px;font-size:13px;color:var(--soft)}
+input{width:100%;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+#code{letter-spacing:.2em;text-transform:uppercase}
+button,.knop{font:inherit;font-weight:600;border:0;border-radius:99px;padding:10px 20px;background:var(--pink);color:var(--on);cursor:pointer;text-decoration:none;display:inline-block}
+form button{align-self:flex-end}button.stil{background:none;color:var(--pink);padding:6px 10px}
+ul{list-style:none;margin:0;padding:0}li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+li span:last-child{white-space:nowrap}:focus-visible{outline:3px solid var(--pink);outline-offset:2px}
+</style>
+<main>
+<h1>Corunner</h1><p class="soft" id="wie">Laden…</p>
+<div class="card"><strong>Koppel je gsm</strong><p class="soft">Open in de app Horloge, dan Synchroniseren, en typ de code hier over.</p>
+<form id="koppel"><label>Code<input id="code" maxlength="8" autocomplete="off" autocapitalize="characters" required></label><label>Naam<input id="naam" maxlength="40" value="Gsm"></label><button>Koppel</button></form>
+<p id="antwoord" role="status"></p></div>
+<h2>Gekoppeld</h2><ul id="toestellen"></ul>
+<h2>Trainingen</h2><p class="soft" id="som"></p><ul id="trainingen"></ul>
+<h2>Kopie</h2><p class="soft">Alles in een bestand, voor bij jezelf.</p><p><a class="knop" href="/api/export">Download</a></p>
+</main><script src="/pagina.js"></script></html>

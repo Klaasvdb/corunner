@@ -20,6 +20,15 @@ Zijn er bruikbare trainingen van de laatste 120 dagen, dan komt je niveau daarui
 - **Conditie**: tempo samen met hartslag, een training van drie weken geleden weegt half. Na tien dagen zonder lopen gaat er 0,25% per dag af.
 - Metingen die niet van een loper kunnen zijn (sneller dan 2:30 of trager dan 15:00 per km) vallen weg.
 
+## Tijd in plaats van afstand
+
+Rustige en lange lopen gaan op **minuten**: je lichaam merkt hoe lang en hoe zwaar je loopt, niet hoeveel kilometer. De kilometers zijn een schatting ernaast, vooral om een lus te zoeken. Snelle trainingen blijven in stukken op tempo.
+
+- Rustig is tot ongeveer 70% van je maximale hartslag. Boven 75% zegt het horloge *Rustiger* en vraagt het of je nog kunt praten.
+- Een loop is nooit meer dan 10% langer dan je langste van de laatste dertig dagen.
+- Een loop telt als gelopen vanaf 35% van de geplande tijd (of afstand). Een valse start streept dus niets weg.
+- Een schema uit 0.4.0 wordt vanzelf omgezet.
+
 ## Regels
 
 - Hoogstens ongeveer 8% (of 0,8 km) per week erbij, elke vierde week een kwart minder.
@@ -65,14 +74,16 @@ Er verandert niets zonder goedkeuring. In deze volgorde:
 Een lus zoeken gebeurt op verzoek, vanuit een training. De afstand staat dan klaar.
 
 - Rustige en lange lopen volgen je gewone voorkeur (bos, onverhard…). Snelle trainingen krijgen harde ondergrond. Hoogte: zie hierboven.
-- Lussen die je onlangs liep of die meer dan 5% afwijken, zakken in de lijst.
-- **Eerst fietsen**: is er binnen de ingestelde afstand (standaard 5 km) een duidelijk groenere lus, dan vraagt de app of je die wilt zien. Het vertrekpunt gaat naar je eigen navigatie-app.
+- Lussen die je onlangs liep of die meer dan een kwart kilometer afwijken, zakken in de lijst.
+- **Vertrek** kies je zelf: *Van thuis*, *Eerst fietsen* (hoogstens 2 tot 8 km, de app zoekt een mooie plek of jij tikt er een aan) of *Andere plek*. Dat geldt ook bij zelf tekenen.
+- Vertrek je niet met de fiets, dan zoekt de app toch even verder. Is er binnen de ingestelde afstand (standaard 5 km) een duidelijk groenere lus, dan vraagt ze of je die wilt zien.
+- De fietsafstand is een schatting: de rechte lijn plus 30%. De weg erheen krijg je van je eigen navigatie-app.
+- De lus die je kiest, gaat meteen naar je horloge.
 
 ## Horloge
 
-De gsm zet de trainingen van de komende week klaar (`/schema`, Data Layer). Het horloge toont die van vandaag bovenaan, volgt de stukken met trillingen en stem, en waarschuwt bij rustige lopen als je hartslag een halve minuut te hoog is. Na afloop vraagt het hoe het voelde.
-De gekozen lus staat nog niet op het horloge.
+De gsm zet twee weken trainingen klaar (`/schema`, Data Layer) en stuurt gekozen lussen met hun kaart (`/route/`). Zie [WERKING.md](WERKING.md).
 
 ## Privacy
 
-Schema, oordelen en vertrekpunten blijven op de gsm. Vertrekpunten gaan niet mee in de Google-back-up; bewaarde routes wel. Open-Meteo krijgt je plaats afgerond op ongeveer 10 km. Overpass en de kaartdienst zien het gebied waarin je zoekt.
+Schema, oordelen en vertrekpunten blijven op de gsm, tenzij je synchroniseren aanzet ([SERVER.md](SERVER.md)). Vertrekpunten gaan nooit mee, ook niet in de Google-back-up; bewaarde routes wel. Open-Meteo krijgt je plaats afgerond op ongeveer 10 km. Overpass en de kaartdienst zien het gebied waarin je zoekt.

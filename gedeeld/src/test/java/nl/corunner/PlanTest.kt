@@ -1,6 +1,8 @@
 package nl.corunner
 
+import app.haaik.core.Line
 import nl.corunner.plan.Aim
+import nl.corunner.plan.Alerts
 import nl.corunner.plan.ClimbGoal
 import nl.corunner.plan.Coach
 import nl.corunner.plan.Course
@@ -11,12 +13,15 @@ import nl.corunner.plan.Level
 import nl.corunner.plan.Plan
 import nl.corunner.plan.Planner
 import nl.corunner.plan.Race
+import nl.corunner.plan.Session
 import nl.corunner.plan.Setup
 import nl.corunner.plan.Vdot
 import nl.corunner.plan.Verdict
 import nl.corunner.plan.WatchPlan
 import nl.corunner.plan.Weather
+import nl.corunner.shared.part
 import nl.corunner.shared.Feeling
+import nl.corunner.shared.Pacer
 import nl.corunner.shared.WorkoutSummary
 import org.json.JSONArray
 import org.json.JSONObject
@@ -129,10 +134,13 @@ class PlanTest {
                 assertTrue("$name: $km na $most", km <= most * 1.15 + 3.5)
                 most = maxOf(most, km)
             }
-            var long = maxOf(l.longestKm, 3.0)
-            for (x in p.sessions.filter { it.kind == Kind.LONG }) {
-                assertTrue("$name: lang ${x.distanceM} na $long", x.distanceM / 1000.0 <= maxOf(long * 1.1, long + 0.7) + 2.0)
-                long = maxOf(long, x.distanceM / 1000.0)
+            // Nooit meer dan 10% langer dan de langste van de 30 dagen ervoor.
+            val timed = p.sessions.filter { it.kind != Kind.RACE && it.kind != Kind.RUNWALK }
+            for (x in timed) {
+                val before = p.sessions.filter { it.kind != Kind.RACE && it.date < x.date && it.date >= x.date.minusDays(30) }.maxOfOrNull { it.durationSec } ?: 0
+                val start = if (ChronoUnit.DAYS.between(from, x.date) < 30) maxOf(l.baseSec, 900) else 0
+                assertTrue("$name: ${x.date} ${x.durationSec} na $before en $start", x.durationSec <= maxOf(before, start) * 1.1 + 1)
+                if (x.timed) assertTrue(name, x.durationSec % 60 == 0 && x.durationSec >= 600 && x.hrHigh!! <= 133 && x.hrWarn!! <= 143)
             }
         }
         assertEquals(1200, n)
@@ -174,6 +182,47 @@ class PlanTest {
     }
 
     @Test
+    fun schemaInMinuten() {
+        val p = plan(Setup(Aim.RACE, Race("", monday.plusWeeks(11).plusDays(6), 10_000)), Level(18.0, 8.0, 40.0, longestSec = 50 * 60))
+        val easy = p.sessions.first { it.kind == Kind.EASY }
+        assertEquals("${easy.durationSec / 60} min rustig", easy.title)
+        assertTrue(easy.detail, Regex("± \\d+(,5)? km").matches(easy.detail))
+        assertTrue(p.sessions.first { it.kind == Kind.LONG }.durationSec <= 55 * 60)
+        val fast = p.sessions.first { it.kind == Kind.INTERVAL }
+        assertTrue(fast.detail, Regex("\\d+ min · \\d × 30 s snel").matches(fast.detail))
+        assertEquals("Intervallen", fast.title)
+        assertEquals("10 km", p.sessions.last().detail)
+        // De lange loop groeit echt, ook met de grens van 10%.
+        assertTrue(p.sessions.filter { it.kind == Kind.LONG }.maxOf { it.durationSec } >= 75 * 60)
+    }
+
+    @Test
+    fun oudSchemaGaatNaarMinuten() {
+        val p = plan(Setup(Aim.BUILD), Level(18.0, 8.0, 40.0))
+        val old = p.toJson().apply { remove("versie") }
+        old.getJSONArray("sessies").let { a -> for (i in 0 until a.length()) a.getJSONObject(i).apply { if (getJSONArray("stukken").length() == 0) put("duur", 2475).put("hrHoog", 148).remove("hrGrens") } }
+        val s = Plan.fromJson(JSONObject(old.toString())).sessions.filter { it.timed }
+        assertTrue(s.isNotEmpty() && s.all { it.durationSec == 2400 && it.hrHigh == 133 && it.hrWarn == 143 })
+    }
+
+    @Test
+    fun tempoWaarschuwing() {
+        val g = Pacer()
+        assertNull(g.check(20_000, 20_000, 270.0, 320)) // de gps is nog aan het bijbenen
+        assertNull(g.check(31_000, 31_000, 270.0, 320))
+        assertEquals(Pacer.Advice.SLOWER, g.check(44_000, 44_000, 270.0, 320))
+        assertNull(g.check(60_000, 60_000, 270.0, 320)) // niet zeuren
+        assertEquals(Pacer.Advice.SLOWER, g.check(90_000, 90_000, 270.0, 320))
+        assertNull(g.check(140_000, 140_000, 330.0, 320))
+        g.reset()
+        assertNull(g.check(200_000, 40_000, 360.0, 320))
+        assertEquals(Pacer.Advice.FASTER, g.check(213_000, 53_000, 360.0, 320))
+        // Stilstaan of geen tempo is geen advies waard.
+        assertNull(g.check(300_000, 100_000, null, 320))
+        assertNull(g.check(400_000, 200_000, 900.0, 320))
+    }
+
+    @Test
     fun niveauUitTrainingen() {
         assertNull(Level.learn(emptyList(), 190, monday, zone))
         // De foute meting van 0.1: 60 m in 30 minuten.
@@ -193,8 +242,12 @@ class PlanTest {
     fun json() {
         val p = plan(Setup(Aim.RACE, Race("Loop", monday.plusWeeks(9), 10_000, 3000), listOf(Race("", monday.plusWeeks(4), 5000))), Level(18.0, 8.0, 40.0))
         assertEquals(p, Plan.fromJson(JSONObject(p.toJson().toString())))
-        val w = WatchPlan(188, p.sessions.take(3))
+        val w = WatchPlan(188, p.sessions.take(9), setOf(p.sessions[0].id), mapOf(p.sessions[1].id to "abc12345"), Alerts(pace = false, perKm = true))
         assertEquals(w, WatchPlan.read(w.write()))
+        assertEquals(p.sessions[1], w.next(p.sessions[0].date))
+        assertEquals(3, w.week(monday.plusDays(4)).size)
+        // Wat 0.4 stuurde, blijft leesbaar.
+        assertEquals(Alerts(), WatchPlan.read("{\"maxHr\":188,\"sessies\":[]}").alerts)
         val r = run(monday, 5.0, session = "x", feeling = Feeling.HEAVY, pain = true)
         assertEquals(r, WorkoutSummary.fromJson(JSONObject(r.toJson().toString())))
     }
@@ -292,5 +345,22 @@ class PlanTest {
         assertEquals(listOf("Kans op onweer tussen 18 en 19 uur. Loop dan niet buiten", "Hitte tussen 13 en 17 uur. Loop vroeg of laat, trager, en drink genoeg"), w.warnings)
         assertNull(Weather.read(o, monday.plusDays(1)))
         assertTrue(Weather.url(50.8565, 4.6957).contains("latitude=50.9&longitude=4.7"))
+    }
+
+    @Test
+    fun `een valse start telt niet als gelopen`() {
+        val s = Session("a", LocalDate.of(2027, 1, 4), Kind.EASY, 6000, 2400)
+        assertFalse(s.counts(47_000, 110.0))
+        assertTrue(s.counts(1_500_000, 3500.0))
+    }
+
+    @Test
+    fun `een stuk van een lus houdt zijn bochten`() {
+        val loop = Line(doubleArrayOf(50.0, 50.01, 50.01, 50.0, 50.0), doubleArrayOf(4.0, 4.0, 4.01, 4.01, 4.0))
+        val done = loop.part(0.0, 500.0)
+        val ahead = loop.part(500.0, loop.length)
+        assertEquals(500.0, done.length, 1.0)
+        assertEquals(loop.length - 500, ahead.length, 1.0)
+        assertEquals(5, ahead.size)
     }
 }

@@ -255,12 +255,25 @@ fun MapBox(
     }
     AndroidView({ view }, modifier)
 
+    var broken by remember { mutableStateOf(false) }
     LaunchedEffect(map, base) {
         val m = map ?: return@LaunchedEffect
         style = null
-        m.setStyle(base.style()) { s ->
-            dress(s, base, density)
-            style = s
+        // Zonder internet mislukt het laden. MapLibre herprobeert dan wel, maar roept ons niet meer: de route bleef weg.
+        val failed = MapView.OnDidFailLoadingMapListener { broken = true }
+        view.addOnDidFailLoadingMapListener(failed)
+        try {
+            while (style == null) {
+                broken = false
+                m.setStyle(base.style()) { s ->
+                    dress(s, base, density)
+                    style = s
+                }
+                while (style == null && !broken) delay(500)
+                if (style == null) delay(4000)
+            }
+        } finally {
+            view.removeOnDidFailLoadingMapListener(failed)
         }
     }
     // Hoogtelijnen voor wat er in beeld is, telkens de kaart stilstaat.
@@ -436,7 +449,7 @@ private fun dress(s: Style, base: BaseMap, density: Float) {
     })
     trail("spoor-licht", "ander", "#7A8FA8", 3.5f)
     trail("spoor-rand", "route", "#FFFFFF", 8f)
-    trail("spoor", "route", "#1565D8", 5f)
+    trail("spoor", "route", "#C2186B", 5f)
     trail("gestapt-rand", "gestapt", "#FFFFFF", 7f)
     trail("gestapt", "gestapt", "#E8730C", 4.5f)
     s.addImage("pijl", arrow(density))

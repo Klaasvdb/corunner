@@ -28,9 +28,6 @@ data class AppSettings(
     val bpm: Int = 170,
     val metronomeOutput: MetronomeOutput = MetronomeOutput.SOUND,
     val metronomeDuringWalk: Boolean = false,
-    val voiceCues: Boolean = true,
-    val countdownBeeps: Boolean = true,
-    val autoLapKm: Boolean = true,
     val autoPause: Boolean = false,
     val maxHr: Int = 190,
     val hrAlertEnabled: Boolean = false,
@@ -53,9 +50,6 @@ class SettingsRepository(private val context: Context) {
         val bpm = intPreferencesKey("bpm")
         val metronomeOutput = stringPreferencesKey("metronome_output")
         val metronomeDuringWalk = booleanPreferencesKey("metronome_during_walk")
-        val voiceCues = booleanPreferencesKey("voice_cues")
-        val countdownBeeps = booleanPreferencesKey("countdown_beeps")
-        val autoLapKm = booleanPreferencesKey("auto_lap_km")
         val autoPause = booleanPreferencesKey("auto_pause")
         val maxHr = intPreferencesKey("max_hr")
         val hrAlertEnabled = booleanPreferencesKey("hr_alert_enabled")
@@ -78,9 +72,6 @@ class SettingsRepository(private val context: Context) {
             p[Keys.bpm] = s.bpm
             p[Keys.metronomeOutput] = s.metronomeOutput.name
             p[Keys.metronomeDuringWalk] = s.metronomeDuringWalk
-            p[Keys.voiceCues] = s.voiceCues
-            p[Keys.countdownBeeps] = s.countdownBeeps
-            p[Keys.autoLapKm] = s.autoLapKm
             p[Keys.autoPause] = s.autoPause
             p[Keys.maxHr] = s.maxHr
             p[Keys.hrAlertEnabled] = s.hrAlertEnabled
@@ -100,9 +91,6 @@ class SettingsRepository(private val context: Context) {
             bpm = p[Keys.bpm] ?: d.bpm,
             metronomeOutput = MetronomeOutput.entries.find { it.name == p[Keys.metronomeOutput] } ?: d.metronomeOutput,
             metronomeDuringWalk = p[Keys.metronomeDuringWalk] ?: d.metronomeDuringWalk,
-            voiceCues = p[Keys.voiceCues] ?: d.voiceCues,
-            countdownBeeps = p[Keys.countdownBeeps] ?: d.countdownBeeps,
-            autoLapKm = p[Keys.autoLapKm] ?: d.autoLapKm,
             autoPause = p[Keys.autoPause] ?: d.autoPause,
             maxHr = p[Keys.maxHr] ?: d.maxHr,
             hrAlertEnabled = p[Keys.hrAlertEnabled] ?: d.hrAlertEnabled,

@@ -31,7 +31,9 @@ import app.haaik.core.Gpx
 import app.haaik.core.GpxException
 import app.haaik.data.RouteStore
 import app.haaik.data.attempt
+import nl.corunner.gsm.ui.AlertsScreen
 import nl.corunner.gsm.ui.DiscoverScreen
+import nl.corunner.gsm.ui.SyncScreen
 import nl.corunner.gsm.ui.Glyph
 import nl.corunner.gsm.ui.CorunnerTheme
 import nl.corunner.gsm.ui.PlanScreen
@@ -132,7 +134,7 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
             val path = at?.destination?.route.orEmpty()
             NavigationBar {
                 TABS.forEach { t ->
-                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && path.startsWith("training/") ||
+                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && path.startsWith("training/") || t.path == "horloge" && path.startsWith("horloge/") ||
                         t.path == "schema" && (path.startsWith("sessie/") || path.startsWith("schema/"))
                     NavigationBarItem(on, {
                         // De kaart ligt altijd onderaan.
@@ -148,9 +150,9 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
     ) { p ->
         NavHost(nav, "kaart", Modifier.fillMaxSize().padding(p)) {
             composable("kaart") { DiscoverScreen({ nav.navigate("route/$it") }, { nav.navigate("sessie/$it") { launchSingleTop = true } }) }
-            composable("schema") { PlanScreen({ nav.navigate("sessie/$it") }, { nav.navigate("schema/maken") }, { nav.navigate("schema/instellingen") }) }
+            composable("schema") { PlanScreen({ nav.navigate("sessie/$it") }, { nav.navigate("schema/maken") }, { nav.navigate("schema/instellingen") }) { nav.popBackStack("kaart", false) } }
             composable("schema/maken") { PlanSetupScreen { nav.popBackStack("schema", false) } }
-            composable("schema/instellingen") { PlanSettingsScreen { nav.popBackStack() } }
+            composable("schema/instellingen") { PlanSettingsScreen({ nav.popBackStack() }) { nav.navigate("horloge/meldingen") } }
             composable("sessie/{id}") { e ->
                 SessionScreen(e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }, { nav.navigate("route/$it") }, { nav.navigate("training/$it") }) { nav.popBackStack("kaart", false) }
             }
@@ -158,7 +160,9 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
             composable("route/{id}") { e -> RouteScreen(e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } }
             composable("trainingen") { TrainingsScreen { nav.navigate("training/$it") } }
             composable("training/{id}") { e -> TrainingScreen(e.arguments?.getString("id")?.toLongOrNull() ?: 0) { nav.popBackStack() } }
-            composable("horloge") { WatchScreen() }
+            composable("horloge") { WatchScreen({ nav.navigate("horloge/meldingen") }) { nav.navigate("horloge/sync") } }
+            composable("horloge/meldingen") { AlertsScreen { nav.popBackStack() } }
+            composable("horloge/sync") { SyncScreen { nav.popBackStack() } }
         }
     }
 }

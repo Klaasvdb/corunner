@@ -12,7 +12,6 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
-import app.haaik.core.Fmt
 import app.haaik.data.attempt
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -57,14 +56,14 @@ object Reminders {
         val place = context.phone.placeFor(s.id)
         val weather = place?.let { withTimeoutOrNull(7000) { Forecast.on(date, it.first, it.second) } }
         val text = listOfNotNull(
-            if (s.kind == Kind.RACE) s.note else "${Fmt.dist(s.distanceM.toDouble())}, ongeveer ${Fmt.hours(s.durationSec * 1000L)}.",
+            if (s.kind == Kind.RACE) s.note else s.detail + s.hrHigh?.let { ", hartslag tot $it" }.orEmpty() + ".",
             weather?.let { "${it.low} tot ${it.high} °C, ${it.rain}% kans op regen." }, weather?.warnings?.joinToString(". ")?.takeIf { it.isNotEmpty() }?.plus("."),
         ).joinToString(" ")
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel(CHANNEL, "Trainingen", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(context, 3, Intent(context, MainActivity::class.java).putExtra(MainActivity.SESSION, s.id), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         manager.notify(
-            1, NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_run).setContentTitle("${if (what == EVE) "Morgen" else "Vandaag"}: ${s.kind.label.lowercase()}")
+            1, NotificationCompat.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_run).setContentTitle("${if (what == EVE) "Morgen" else "Vandaag"}: ${s.title.lowercase()}")
                 .setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text)).setContentIntent(open).setAutoCancel(true).build(),
         )
     }
@@ -77,7 +76,7 @@ class ReminderReceiver : BroadcastReceiver() {
         context.phone.scope.launch {
             try {
                 withTimeoutOrNull(9000) {
-                    Reminders.schedule(context, context.phone.plans.load())
+                    context.phone.refresh()
                     val what = intent.action
                     if (what == Reminders.EVE || what == Reminders.DAY) attempt { Reminders.show(context, what) }
                 }

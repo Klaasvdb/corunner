@@ -61,6 +61,9 @@ class TrainingStore(context: Context) {
     /** Alles wat het horloge niet meer hoeft te sturen. */
     suspend fun known(): Set<Long> = lock.withLock { read().map { it.startEpochMs }.toSet() + readWiped() }
 
+    /** Wat je hier wiste, zodat het ook op de server verdwijnt. */
+    suspend fun wiped(): Set<Long> = lock.withLock { readWiped() }
+
     private suspend fun readWiped(): Set<Long> = withContext(Dispatchers.IO) {
         if (!wiped.exists()) emptySet() else runCatching { JSONArray(wiped.readText()).let { a -> (0 until a.length()).map { a.getLong(it) }.toSet() } }.getOrDefault(emptySet())
     }

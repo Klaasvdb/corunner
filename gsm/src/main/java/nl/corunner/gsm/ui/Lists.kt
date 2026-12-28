@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,6 +69,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import nl.corunner.gsm.BuildConfig
+import nl.corunner.gsm.Pairing
+import nl.corunner.gsm.Sync
 import nl.corunner.gsm.R
 import nl.corunner.gsm.importGpx
 import nl.corunner.gsm.phone
@@ -150,9 +153,18 @@ fun RouteScreen(id: String, back: () -> Unit) {
                 Title("Onderweg")
                 route.waypoints.forEach { Text("•  ${it.name}", Modifier.padding(vertical = 2.dp)) }
             }
-            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), Arrangement.spacedBy(8.dp)) {
+            var sending by remember { mutableStateOf(false) }
+            FilledTonalButton({
+                sending = true
+                context.phone.scope.launch {
+                    context.phone.notice.value = if (context.phone.toWatch(route)) "Route onderweg naar je horloge" else "Dat lukte niet. Staat bluetooth aan?"
+                    sending = false
+                }
+            }, Modifier.fillMaxWidth().padding(top = 16.dp), !sending) { Text(if (sending) "Kaart inpakken…" else "Stuur naar je horloge") }
+            TextButton({ bikeTo(context, route.line.lat[0], route.line.lon[0]) }, Modifier.fillMaxWidth()) { Text("Wijs me de weg naar het begin") }
+            Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), Arrangement.spacedBy(8.dp)) {
                 OutlinedButton({ naming = true }, Modifier.weight(1f)) { Text("Naam") }
-                OutlinedButton({ scope.launch { context.phone.routes.save(route.reversed()) } }, Modifier.weight(1f)) { Text("Keer om") }
+                OutlinedButton({ scope.launch { context.phone.routes.save(route.reversed()); context.phone.sync.soon() } }, Modifier.weight(1f)) { Text("Keer om") }
                 OutlinedButton({ wiping = true }, Modifier.weight(1f)) { Text("Wis") }
             }
         }
@@ -162,14 +174,14 @@ fun RouteScreen(id: String, back: () -> Unit) {
         AlertDialog({ naming = false }, {
             TextButton({
                 val name = text.trim().take(60)
-                if (name.isNotEmpty()) scope.launch { context.phone.routes.save(Route(route.id, name, route.line, route.waypoints)) }
+                if (name.isNotEmpty()) scope.launch { context.phone.routes.save(Route(route.id, name, route.line, route.waypoints)); context.phone.sync.soon() }
                 naming = false
             }) { Text("Bewaar") }
         }, title = { Text("Naam van de route") }, text = { OutlinedTextField(text, { text = it }, singleLine = true) })
     }
     if (wiping) Sure("Route wissen?", "Dit kan je niet ongedaan maken.", { wiping = false }) {
         back()
-        context.phone.scope.launch { context.phone.routes.delete(id) }
+        context.phone.scope.launch { context.phone.routes.delete(id); context.phone.sync.soon() }
     }
 }
 
@@ -244,6 +256,10 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
     }) { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
             Soft("${Fmt.date(id)} · ${Fmt.time(id)}", Modifier.padding(bottom = 8.dp))
+            if (System.currentTimeMillis() - id < 2 * 86_400_000L) Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).glow(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(16.dp)) {
+                Text("Goed gedaan!", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                Text("${((w.activeMs + 30_000) / 60_000)} min", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            }
             bare?.let { TrackMap(it.line) }
             Column(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(12.dp)) {
                 Figures(Fmt.dist(w.distanceM) to "afstand", Format.duration(w.activeMs) to "tijd", Format.pace(w.avgPaceSecPerKm) to "min per km")
@@ -272,9 +288,9 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
             Box(Modifier.height(24.dp))
         }
     }
-    if (wiping) Sure("Training wissen?", "Ze verdwijnt van je gsm en komt niet terug. Op je horloge blijft ze staan.", { wiping = false }) {
+    if (wiping) Sure("Training wissen?", "Ze verdwijnt van je gsm en je server en komt niet terug. Op je horloge blijft ze staan.", { wiping = false }) {
         back()
-        context.phone.scope.launch { context.phone.trainings.delete(id) }
+        context.phone.scope.launch { context.phone.trainings.delete(id); context.phone.refresh() }
     }
 }
 
@@ -300,7 +316,7 @@ private fun Zones(ms: List<Long>) = Column(verticalArrangement = Arrangement.spa
 private class Watch(val name: String?, val ready: Boolean)
 
 @Composable
-fun WatchScreen() {
+fun WatchScreen(alerts: () -> Unit, sync: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var turn by remember { mutableIntStateOf(0) }
@@ -328,6 +344,15 @@ fun WatchScreen() {
             if (w?.name != null) FilledTonalButton({
                 scope.launch { context.phone.notice.value = if (context.phone.askTrainings()) "Trainingen opgevraagd" else "Horloge antwoordt niet" }
             }, Modifier.padding(top = 10.dp)) { Text("Haal trainingen op") }
+            Title("Meldingen")
+            Soft("Wat je horloge tijdens het lopen zegt, en je herinneringen.")
+            OutlinedButton(alerts, Modifier.padding(top = 6.dp)) { Text("Stel meldingen in") }
+            Title("Synchroniseren")
+            val state by context.phone.sync.state.collectAsState()
+            LaunchedEffect(Unit) { context.phone.sync.load() }
+            val s = state
+            Soft(if (s?.key == null) "Bewaar je schema, trainingen en routes ook op je eigen server." else s.problem ?: if (s.okAt > 0) "Laatst gelukt: ${Fmt.date(s.okAt)}, ${Fmt.time(s.okAt)}" else "Gekoppeld")
+            OutlinedButton(sync, Modifier.padding(top = 6.dp)) { Text(if (s?.key == null) "Koppel met je server" else "Bekijk") }
             Title("Opslag")
             Soft("Kaarten op deze telefoon: ${used?.let { Fmt.size(it) } ?: "…"}")
             TextButton({
@@ -338,7 +363,72 @@ fun WatchScreen() {
             }) { Text("Kaarten wissen") }
             Title("Bronnen")
             Soft("Kaart en paden: © OpenStreetMap-bijdragers (ODbL), tegels van OpenFreeMap en OpenMapTiles. Plekken: OpenStreetMap en Wikipedia (CC BY-SA). Foto's: Wikimedia Commons, maker en licentie via Over de foto. Hoogte: Terrain Tiles op AWS. Topokaarten: © NGI-IGN CartoWeb.be (CC BY-NC) en © OpenTopoMap (CC-BY-SA, gegevens OpenStreetMap en SRTM). Luchtfoto: © Digitaal Vlaanderen.")
-            Soft("Corunner ${BuildConfig.VERSION_NAME}. Je trainingen gaan enkel van je horloge naar je gsm. Bekijk je de kaart of zoek je routes, dan zien deze diensten welk gebied je bekijkt.", Modifier.padding(top = 10.dp))
+            Soft("Corunner ${BuildConfig.VERSION_NAME}. Je trainingen gaan van je horloge naar je gsm, en naar je eigen server als je die koppelt. Bekijk je de kaart of zoek je routes, dan zien deze diensten welk gebied je bekijkt.", Modifier.padding(top = 10.dp))
+        }
+    }
+}
+
+@Composable
+fun SyncScreen(back: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sync = context.phone.sync
+    val s = sync.state.collectAsState().value
+    val open = LocalUriHandler.current
+    LaunchedEffect(Unit) { sync.load() }
+    var pairing by remember { mutableStateOf<Pairing?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    pairing?.let { p ->
+        LaunchedEffect(p) {
+            while (true) {
+                delay(3000)
+                val r = attempt { sync.paired(p) }
+                // Even geen netwerk is geen reden om te stoppen; een verlopen code wel.
+                if (r.exceptionOrNull()?.message == "verlopen") error = "De code is verlopen. Vraag een nieuwe." else if (r.getOrNull() != true) continue
+                pairing = null
+                break
+            }
+        }
+    }
+    Page("Synchroniseren", back) { p ->
+        Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(16.dp), Arrangement.spacedBy(10.dp)) {
+            if (s?.key != null) {
+                Text("Gekoppeld met ${Sync.SERVER.removePrefix("https://")}", style = MaterialTheme.typography.titleLarge)
+                Soft("Als ${s.who}. Wijzigingen gaan vanzelf.")
+                Soft(s.problem ?: if (s.okAt > 0) "Laatst gelukt: ${Fmt.date(s.okAt)}, ${Fmt.time(s.okAt)}" else "Bezig met de eerste keer…")
+                FilledTonalButton({
+                    busy = true
+                    scope.launch {
+                        context.phone.notice.value = if (sync.run()) "Alles staat gelijk" else "Dat lukte niet"
+                        busy = false
+                    }
+                }, Modifier.fillMaxWidth(), !busy) { Text(if (busy) "Bezig…" else "Nu synchroniseren") }
+                OutlinedButton({ scope.launch { sync.leave() } }, Modifier.fillMaxWidth()) { Text("Ontkoppel deze gsm") }
+                Soft("Ontkoppelen wist niets, hier niet en op de server niet.")
+                return@Column
+            }
+            s?.problem?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Text("Je schema, trainingen en routes komen dan ook op je eigen server te staan. Op een nieuwe gsm krijg je alles terug.")
+            Soft("Je vertrekpunten blijven op deze gsm.")
+            val code = pairing
+            if (code == null) GlowButton(if (busy) "Even wachten…" else "Vraag een code") {
+                if (!busy) scope.launch {
+                    busy = true
+                    error = null
+                    val r = attempt { sync.pair() }
+                    pairing = r.getOrNull()
+                    if (r.isFailure) error = "De server is nu niet bereikbaar. Probeer het straks opnieuw."
+                    busy = false
+                }
+            } else {
+                Text("1. Open de website en meld je aan.")
+                OutlinedButton({ runCatching { open.openUri(Sync.SERVER) } }, Modifier.fillMaxWidth()) { Text("Open ${Sync.SERVER.removePrefix("https://")}") }
+                Text("2. Typ daar deze code. Ze blijft tien minuten geldig.")
+                Text(code.code, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                Soft("Wachten op je bevestiging…")
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }
 }

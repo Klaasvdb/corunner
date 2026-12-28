@@ -1,5 +1,6 @@
 package nl.corunner.ui
 
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -17,10 +18,10 @@ import androidx.wear.compose.material3.Text
 
 /** Scrollende lijst die met de kroon meebeweegt; basis van alle menu's. */
 @Composable
-fun ListScreen(content: ScalingLazyListScope.() -> Unit) {
-    val listState = rememberScalingLazyListState()
+fun ListScreen(first: Int = 1, content: ScalingLazyListScope.() -> Unit) {
+    val listState = rememberScalingLazyListState(initialCenterItemIndex = first)
     ScreenScaffold(listState) { padding ->
-        ScalingLazyColumn(state = listState, contentPadding = padding, content = content)
+        ScalingLazyColumn(Modifier.fillMaxSize(), state = listState, contentPadding = padding, content = content)
     }
 }
 

@@ -4,13 +4,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -25,6 +29,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -63,19 +68,27 @@ fun SummaryScreen(summary: WorkoutSummary, error: String?, history: WorkoutHisto
             attempt { RunLink.send(context, w) }
         }
     }
-    SummaryList(summary) { items ->
-        header("Goed gedaan!")
-        error?.let { item { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) } }
-        if (summary.sessionId != null) {
-            item { Text("Hoe voelde het?") }
-            Feeling.entries.forEach { f ->
-                item {
-                    WideButton(f.label, colors = if (feeling == f) ButtonDefaults.buttonColors(containerColor = RunColor) else ButtonDefaults.filledTonalButtonColors()) {
-                        feeling = f
-                        say()
+    SummaryList(summary, fresh = true) { items ->
+        item {
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) {
+                Text("Goed gedaan!", color = SoftPink, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                Text(if (summary.activeMs < 60_000) Format.duration(summary.activeMs) else "${(summary.activeMs + 30_000) / 60_000} min", fontWeight = FontWeight.Bold, fontSize = 38.sp, lineHeight = 42.sp)
+                Text("${Format.km(summary.distanceM)} km" + summary.avgHr?.let { " · $it bpm" }.orEmpty(), color = Quiet, fontSize = 15.sp)
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+                if (summary.sessionId != null) {
+                    Text("Hoe voelde het?", Modifier.padding(top = 8.dp, bottom = 4.dp), fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Feeling.entries.forEach { f ->
+                            Box(Modifier.weight(1f).height(44.dp).clip(CircleShape).background(if (feeling == f) Pink else Plum).selectable(feeling == f, role = Role.RadioButton) {
+                                feeling = f
+                                say()
+                            }, Alignment.Center) { Text(f.label, color = if (feeling == f) OnPink else Color.White, fontWeight = FontWeight.Bold, fontSize = 14.sp) }
+                        }
                     }
                 }
             }
+        }
+        if (summary.sessionId != null) {
             item {
                 Toggle("Ik had pijn", pain) {
                     pain = it
@@ -138,21 +151,22 @@ fun HistoryDetailScreen(history: WorkoutHistory, startEpochMs: Long, onDeleted: 
 
 /** Alle cijfers van een training; tik op de route voor schermvullend. */
 @Composable
-private fun SummaryList(w: WorkoutSummary, content: ScalingLazyListScope.(items: () -> Unit) -> Unit) {
+private fun SummaryList(w: WorkoutSummary, fresh: Boolean = false, content: ScalingLazyListScope.(items: () -> Unit) -> Unit) {
     var fullscreen by remember { mutableStateOf(false) }
     if (fullscreen) {
         RouteReplay(w.route, Modifier.fillMaxSize().clickable { fullscreen = false }, durationMs = 10_000)
         return
     }
-    ListScreen {
+    ListScreen(if (fresh) 0 else 1) {
         val list = this
-        content { list.summaryItems(w) { fullscreen = true } }
+        content { list.summaryItems(w, !fresh) { fullscreen = true } }
     }
+    if (fresh) Spacer(Modifier.fillMaxSize().glow(0.45f))
 }
 
-private fun ScalingLazyListScope.summaryItems(w: WorkoutSummary, onRoute: () -> Unit) {
+private fun ScalingLazyListScope.summaryItems(w: WorkoutSummary, distance: Boolean, onRoute: () -> Unit) {
     item { Text(dateFormat.format(Date(w.startEpochMs)), style = MaterialTheme.typography.bodySmall) }
-    item { Text("${Format.km(w.distanceM)} km", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
+    if (distance) item { Text("${Format.km(w.distanceM)} km", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
     if (w.route.size >= 2) {
         item {
             RouteReplay(w.route, Modifier.fillMaxWidth(0.85f).aspectRatio(1f).clip(RoundedCornerShape(20.dp)).clickable(onClick = onRoute))

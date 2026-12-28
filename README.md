@@ -5,7 +5,7 @@ gps-route en muziekbediening. Het horloge werkt zonder gsm. De Android-app erbij
 bewaart al je trainingen.
 
 Dit is een herbouw van versie 0.1, waarvan de broncode verloren was. Hoe alles werkt staat in
-[docs/WERKING.md](docs/WERKING.md); de gsm-app in [docs/GSM.md](docs/GSM.md). Het trainingsschema: [docs/SCHEMA.md](docs/SCHEMA.md).
+[docs/WERKING.md](docs/WERKING.md); de gsm-app in [docs/GSM.md](docs/GSM.md). Het trainingsschema: [docs/SCHEMA.md](docs/SCHEMA.md). Synchroniseren met je eigen server: [docs/SERVER.md](docs/SERVER.md).
 
 ## Bouwen en installeren
 
@@ -27,7 +27,7 @@ Het script maakt eerst een kopie van je trainingen en instellingen en zet die da
 
 ## Code
 
-Vier modules: `app` (horloge), `gsm` (telefoon), `gedeeld` (wat beide gebruiken) en `core` (kaart en routes, uit de submodule `haaik`).
+`server/` is het servertje voor sport.klanke.be. De apps hebben vier modules: `app` (horloge), `gsm` (telefoon), `gedeeld` (wat beide gebruiken) en `core` (kaart en routes, uit de submodule `haaik`).
 
 | Map | Wat |
 |---|---|
@@ -42,6 +42,8 @@ In `app`:
 | `service/` | `WorkoutService`: de training zelf, via Health Services |
 | `data/` | instellingen en geschiedenis |
 | `media/` | muziek bedienen |
+| `map/` | de kaart op het horloge |
+| `tile/` | de tegel *Vandaag lopen* |
 | `ui/` | schermen (Compose, Wear Material 3) |
 
 `van-horloge/` (niet in git) bevat de oude app en persoonlijke trainingen.

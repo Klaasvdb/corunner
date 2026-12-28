@@ -20,8 +20,10 @@ android {
         minSdk = 28
         targetSdk = 36
         // Telefoon en horloge delen een id en hebben dus elk hun eigen reeks nummers.
-        versionCode = 100005
-        versionName = "0.4.0"
+        versionCode = 100006
+        versionName = "0.5.0"
+        // Je eigen server voor de synchronisatie; een ander adres kan met -Pserver=...
+        buildConfigField("String", "SERVER", "\"${findProperty("server") ?: "https://sport.klanke.be"}\"")
     }
     signingConfigs {
         if (!sleutel.isEmpty) create("vast") {

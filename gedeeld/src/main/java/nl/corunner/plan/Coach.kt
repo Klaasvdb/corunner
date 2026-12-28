@@ -30,7 +30,7 @@ class Coach(private val plan: Plan, all: List<WorkoutSummary>, verdicts: Map<Lon
                 left.remove(w)
             }
         }
-        fun fits(s: Session, w: WorkoutSummary) = w.distanceM >= s.distanceM * 0.35
+        fun fits(s: Session, w: WorkoutSummary) = s.counts(w.activeMs, w.distanceM)
         val past = plan.sessions.filter { it.date <= today.plusDays(1) }
         for (s in past) give(s, left.lastOrNull { it.sessionId == s.id && abs(ChronoUnit.DAYS.between(day(it), s.date)) <= 7 })
         for (s in past) if (s.id !in this) give(s, left.filter { it.sessionId == null && day(it) == s.date && fits(s, it) }.maxByOrNull { it.distanceM })
@@ -56,7 +56,7 @@ class Coach(private val plan: Plan, all: List<WorkoutSummary>, verdicts: Map<Lon
     }
 
     private fun gentler(s: Session, part: Double): Session = if (s.kind == Kind.RACE || s.kind == Kind.RUNWALK) s
-    else planner.easy(s.date, s.distanceM / 1000.0 * part).copy(id = s.id, kind = if (s.kind == Kind.LONG) Kind.LONG else Kind.EASY)
+    else planner.shorter(s, part)
 
     fun proposal(closed: Set<String> = emptySet()): Proposal? = all().firstOrNull { it.key !in closed }
 
@@ -89,7 +89,7 @@ class Coach(private val plan: Plan, all: List<WorkoutSummary>, verdicts: Map<Lon
             val until = today.plusDays(7)
             val new = open.map { if (it.date <= until) gentler(it, 0.85) else it }
             val why = if (heavy.size >= 2) "Je vond ${heavy.size} van je laatste ${rated.size} trainingen zwaar." else "Je hartslag bleef bij twee rustige lopen lang te hoog."
-            if (new != open) yield(Proposal("zwaar-${last!!.startEpochMs}", "Een rustigere week", "$why Ik stel een week voor zonder snelle trainingen en met wat minder kilometers.", with(new)))
+            if (new != open) yield(Proposal("zwaar-${last!!.startEpochMs}", "Een rustigere week", "$why Ik stel een week voor zonder snelle trainingen en met wat kortere lopen.", with(new)))
         }
 
         // Een gemiste lange loop mag nog een of twee dagen opschuiven, als er geen zware training tegenaan ligt.
@@ -108,7 +108,7 @@ class Coach(private val plan: Plan, all: List<WorkoutSummary>, verdicts: Map<Lon
 
         if (rated.size == 3 && rated.all { said[it.startEpochMs]?.feeling == Feeling.LIGHT && said[it.startEpochMs]?.pain != true } && gone.isEmpty() && open.size > 2) {
             val v = plan.level.copy(vdot = (plan.level.vdot * 1.03).coerceAtMost(Level.MAX), weekKm = now().weekKm * 1.05, longestKm = now().longestKm)
-            yield(Proposal("licht-${last!!.startEpochMs}", "Een stapje erbij", "Je laatste drie trainingen waren licht. Ik stel iets snellere tempo's en iets meer kilometers voor.", rebuilt(v)))
+            yield(Proposal("licht-${last!!.startEpochMs}", "Een stapje erbij", "Je laatste drie trainingen waren licht. Ik stel iets snellere tempo's en iets langere lopen voor.", rebuilt(v)))
         }
 
         val since = runs.filter { day(it) > plan.made }
@@ -127,6 +127,6 @@ class Coach(private val plan: Plan, all: List<WorkoutSummary>, verdicts: Map<Lon
     /** Je huidige omvang volgens het schema, zodat een nieuwe berekening niet terugvalt naar het begin. */
     private fun now(): Level {
         val seen = Level.learn(runs, plan.setup.maxHr, today, zone) ?: return plan.level
-        return Level(maxOf(seen.weekKm, plan.level.weekKm * 0.9), maxOf(seen.longestKm, plan.level.longestKm * 0.9), plan.level.vdot, seen.runs)
+        return Level(maxOf(seen.weekKm, plan.level.weekKm * 0.9), maxOf(seen.longestKm, plan.level.longestKm * 0.9), plan.level.vdot, seen.runs, seen.longestSec)
     }
 }

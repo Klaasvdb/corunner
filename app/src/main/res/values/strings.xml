@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Corunner</string>
+    <string name="tile_name">Vandaag lopen</string>
+    <string name="tile_about">Je training van vandaag, met een startknop</string>
 </resources>

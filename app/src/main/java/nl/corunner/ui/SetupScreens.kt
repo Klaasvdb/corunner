@@ -69,11 +69,12 @@ enum class EditKey(
 }
 
 @Composable
-fun IntervalSetupScreen(settings: AppSettings, onEdit: (EditKey) -> Unit) {
+fun IntervalSetupScreen(settings: AppSettings, onStart: () -> Unit, onEdit: (EditKey) -> Unit) {
     val plan = settings.intervalPlan
     ListScreen {
         header("Eigen intervallen")
         item { Text("Totaal ${Format.seconds(plan.totalSec)} · ${plan.phases.size} blokken", style = MaterialTheme.typography.bodySmall) }
+        item { WideButton("Start", colors = ButtonDefaults.buttonColors(), onClick = onStart) }
         listOf(EditKey.WARMUP, EditKey.RUN, EditKey.WALK, EditKey.REPEATS, EditKey.COOLDOWN).forEach { key ->
             item { WideButton(key.title, key.format(key.get(settings))) { onEdit(key) } }
         }
@@ -123,13 +124,11 @@ fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (Edi
 
     ListScreen {
         header("Instellingen")
-        item { Toggle("Gesproken coach", settings.voiceCues) { on -> change { it.copy(voiceCues = on) } } }
-        item { Toggle("Aftelpiepjes", settings.countdownBeeps, "3-2-1 voor elke wissel") { on -> change { it.copy(countdownBeeps = on) } } }
-        item { Toggle("Ronde per km", settings.autoLapKm) { on -> change { it.copy(autoLapKm = on) } } }
+        item { Text("Meldingen en stem stel je in op je gsm, bij Horloge.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
         item { Toggle("Auto-pauze", settings.autoPause, "Pauzeert als je stilstaat") { on -> change { it.copy(autoPause = on) } } }
         header("Hartslag")
         item { WideButton("Max. hartslag", "${settings.maxHr} bpm") { onEdit(EditKey.MAX_HR) } }
-        item { Toggle("Hartslagalarm", settings.hrAlertEnabled) { on -> change { it.copy(hrAlertEnabled = on) } } }
+        item { Toggle("Vast hartslagalarm", settings.hrAlertEnabled, "Ook als je vrij loopt") { on -> change { it.copy(hrAlertEnabled = on) } } }
         item { WideButton("Alarm boven", "${settings.hrAlertBpm} bpm") { onEdit(EditKey.HR_ALERT) } }
         item {
             Text(

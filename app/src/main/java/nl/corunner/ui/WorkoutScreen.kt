@@ -1,6 +1,12 @@
 package nl.corunner.ui
 
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +35,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -37,12 +44,10 @@ import androidx.wear.compose.foundation.pager.HorizontalPager
 import androidx.wear.compose.foundation.pager.rememberPagerState
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
-import androidx.wear.compose.material3.CircularProgressIndicator
 import androidx.wear.compose.material3.FilledTonalButton
 import androidx.wear.compose.material3.FilledTonalIconButton
 import androidx.wear.compose.material3.HorizontalPageIndicator
 import androidx.wear.compose.material3.MaterialTheme
-import androidx.wear.compose.material3.ProgressIndicatorDefaults
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import kotlinx.coroutines.delay
@@ -51,6 +56,8 @@ import nl.corunner.service.WorkoutService
 import nl.corunner.shared.Format
 import nl.corunner.shared.HeartRateZones
 import nl.corunner.shared.PhaseType
+import nl.corunner.workout.Alert
+import nl.corunner.workout.AlertKind
 import nl.corunner.workout.GpsStatus
 import nl.corunner.workout.SessionStatus
 import nl.corunner.workout.WorkoutSession
@@ -71,25 +78,17 @@ fun PrepareScreen(settings: AppSettings, onStart: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val planned = state.planned
-            Text(planned?.kind?.label ?: if (state.intervals) "Intervallen" else "Vrij lopen", style = MaterialTheme.typography.titleMedium)
-            if (planned != null) {
-                val run = planned.phases.firstOrNull { it.type == PhaseType.RUN }
-                Text(
-                    if (run != null) "${state.rounds} × ${Format.seconds(run.durationSec)}" + run.paceSec?.let { " aan ${Format.pace(it.toDouble())} /km" }.orEmpty()
-                    else "${Format.km(planned.distanceM.toDouble())} km" + planned.hrHigh?.let { ", onder $it bpm" }.orEmpty(),
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            } else if (state.intervals) {
-                Text(
-                    "${Format.seconds(settings.runSec)} lopen / ${Format.seconds(settings.walkSec)} wandelen ×${settings.repeats}",
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.bodySmall,
-                )
+            Text(planned?.title ?: if (state.intervals) "Intervallen" else "Vrij lopen", fontWeight = FontWeight.Bold, fontSize = 20.sp)
+            val run = planned?.phases?.firstOrNull { it.type == PhaseType.RUN }
+            val line = when {
+                planned != null -> run?.paceSec?.let { "${state.rounds} × ${Format.seconds(run.durationSec)} aan ${Format.pace(it.toDouble())}" } ?: planned.hrHigh?.let { "hartslag tot $it" } ?: planned.detail
+                state.intervals -> "${Format.seconds(settings.runSec)} / ${Format.seconds(settings.walkSec)} ×${settings.repeats}"
+                else -> null
             }
-            Spacer(Modifier.height(4.dp))
+            for (t in listOfNotNull(line, state.route?.name)) Text(t, color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(2.dp))
             StatusRow(
-                "GPS", state.gps.label,
+                "Gps", state.gps.label,
                 when (state.gps) {
                     GpsStatus.OK -> GoodColor
                     GpsStatus.SEARCHING, GpsStatus.UNKNOWN -> WarmupColor
@@ -99,23 +98,18 @@ fun PrepareScreen(settings: AppSettings, onStart: () -> Unit) {
             val hr = state.heartRate
             StatusRow(
                 "Hartslag",
-                if (hr != null) "$hr bpm" else if (state.hrAvailable) "ok" else "zoeken…",
+                if (hr != null) "$hr" else if (state.hrAvailable) "ok" else "zoeken…",
                 if (hr != null || state.hrAvailable) GoodColor else WarmupColor,
             )
-            if (state.metronomeOn) StatusRow("Metronoom", "${state.bpm} BPM", RunColor)
+            if (state.metronomeOn) StatusRow("Metronoom", "${state.bpm}", Pink)
             state.error?.let { ErrorText(it) }
-            Spacer(Modifier.height(6.dp))
-            Button(
-                onClick = {
-                    if (!started) {
-                        started = true
-                        WorkoutService.start(context)
-                        onStart()
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(0.8f),
-                colors = ButtonDefaults.buttonColors(containerColor = RunColor),
-            ) { CenteredLabel("Start") }
+            BigButton("Start") {
+                if (!started) {
+                    started = true
+                    WorkoutService.start(context)
+                    onStart()
+                }
+            }
         }
     }
 }
@@ -138,11 +132,14 @@ private fun ErrorText(text: String) = Text(
     style = MaterialTheme.typography.bodySmall,
 )
 
-/** De training: bediening ← hoofdscherm → hartslag → cijfers → muziek. */
+private enum class Page { CONTROLS, MAIN, MAP, HEART, STATS, MUSIC }
+
+/** De training: bediening ← hoofdscherm → kaart (als je een lus volgt) → hartslag → cijfers → muziek. */
 @Composable
 fun WorkoutScreen(settings: AppSettings, isAmbient: Boolean, onEnded: () -> Unit) {
     val state by WorkoutSession.state.collectAsStateWithLifecycle()
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var seen by remember { mutableLongStateOf(0L) }
     LaunchedEffect(isAmbient) {
         while (true) {
             now = System.currentTimeMillis()
@@ -151,67 +148,101 @@ fun WorkoutScreen(settings: AppSettings, isAmbient: Boolean, onEnded: () -> Unit
     }
     LaunchedEffect(state.status) { if (state.status == SessionStatus.ENDED) onEnded() }
 
-    val pager = rememberPagerState(initialPage = 1) { 5 }
+    val pages = remember(state.route == null) { Page.entries.filter { it != Page.MAP || state.route != null } }
+    val pager = rememberPagerState(initialPage = 1) { pages.size }
     if (isAmbient) {
         AmbientWorkout(state, now)
         return
     }
+    val alert = state.alert?.takeIf { it.shows(now) && it.atMs != seen }
     ScreenScaffold {
         Box(Modifier.fillMaxSize()) {
             HorizontalPager(pager, Modifier.fillMaxSize()) { page ->
-                when (page) {
-                    0 -> ControlsPage(state)
-                    1 -> MainPage(state, now, settings)
-                    2 -> HeartRatePage(state, settings)
-                    3 -> StatsPage(state, now)
-                    else -> MusicPage()
+                when (pages[page]) {
+                    Page.CONTROLS -> ControlsPage(state)
+                    Page.MAIN -> MainPage(state, now)
+                    Page.MAP -> if (pager.currentPage == page) MapPage(state, state.left(now))
+                    Page.HEART -> HeartRatePage(state, settings)
+                    Page.STATS -> StatsPage(state, now)
+                    Page.MUSIC -> MusicPage()
                 }
             }
             HorizontalPageIndicator(pager, Modifier.align(Alignment.BottomCenter).padding(bottom = 4.dp))
+            // Een bocht hoeft de kaart niet te bedekken: die toont ze zelf al.
+            if (alert != null && !(alert.kind == AlertKind.TURN && pages[pager.currentPage] == Page.MAP)) AlertScreen(alert) { seen = alert.atMs }
         }
     }
 }
 
+/** Wat er nog rest van een loop op tijd of een wedstrijd; null bij vrij lopen en intervallen. */
+private fun WorkoutState.left(now: Long): String? {
+    val p = planned ?: return null
+    if (p.phases.isNotEmpty()) return null
+    if (!p.timed) return (p.distanceM - distanceM).let { if (it > 0) "nog ${Format.km(it)} km" else "afstand gehaald" }
+    val sec = p.durationSec - activeMs(now) / 1000
+    return if (sec > 60) "nog ${(sec + 59) / 60} min" else if (sec > 0) "nog $sec s" else if (sec > -60) "tijd zit erop" else "+${-sec / 60} min"
+}
+
+private fun WorkoutState.part(now: Long): Float? {
+    interval?.let { return it.progress }
+    val p = planned?.takeIf { it.phases.isEmpty() } ?: return null
+    return (if (p.timed) activeMs(now) / 1000f / p.durationSec else (distanceM / p.distanceM).toFloat()).coerceIn(0f, 1f)
+}
+
 @Composable
-private fun MainPage(state: WorkoutState, now: Long, settings: AppSettings) {
+private fun AlertScreen(a: Alert, close: () -> Unit) = Column(
+    Modifier.fillMaxSize().background(Color.Black).clickable(onClickLabel = "Sluit", onClick = close).padding(horizontal = 22.dp),
+    Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
+) {
+    if (a.kind == AlertKind.HEART) Text("♥", color = SoftPink, fontSize = 40.sp)
+    Text(a.title, fontWeight = FontWeight.Bold, fontSize = if (a.kind == AlertKind.TURN) 40.sp else 30.sp, textAlign = TextAlign.Center)
+    Text(a.line, color = Quiet, fontSize = 17.sp, textAlign = TextAlign.Center)
+    a.question?.let { Text(it, color = SoftPink, fontWeight = FontWeight.Bold, fontSize = 15.sp) }
+}
+
+/** Een vaste roze ring. Zelf getekend: het kant-en-klare onderdeel herbegint zijn animatie bij elke tik en blijft dan leeg. */
+@Composable
+private fun Ring(part: Float) = Canvas(Modifier.fillMaxSize().padding(3.dp)) {
+    val w = 6.dp.toPx()
+    val box = Size(size.width - w, size.height - w)
+    drawArc(Plum, 0f, 360f, false, Offset(w / 2, w / 2), box, style = Stroke(w))
+    if (part > 0) drawArc(Pink, -90f, 360 * part, false, Offset(w / 2, w / 2), box, style = Stroke(w, cap = StrokeCap.Round))
+}
+
+@Composable
+private fun MainPage(state: WorkoutState, now: Long) {
     val pos = state.interval
     val paused = state.status == SessionStatus.PAUSED
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-        if (pos != null) {
-            CircularProgressIndicator(
-                progress = { pos.progress },
-                modifier = Modifier.fillMaxSize().padding(2.dp),
-                colors = ProgressIndicatorDefaults.colors(indicatorColor = pos.phase.type.color),
-                strokeWidth = 6.dp,
-            )
+        state.part(now)?.let { part ->
+            Ring(part)
         }
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (pos != null) {
-                val color = pos.phase.type.color
-                Text(if (paused) "GEPAUZEERD" else pos.phase.type.label.uppercase(), color = color, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                Text(Format.seconds(pos.remainingSec), color = color, fontSize = 34.sp, fontWeight = FontWeight.Bold)
-                if (pos.phase.round > 0) {
-                    Text("Ronde ${pos.phase.round}/${state.rounds}" + pos.phase.paceSec?.let { " · doel ${Format.pace(it.toDouble())}" }.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                }
-            } else if (state.intervalsFinished) {
-                Text("Schema klaar ✓", color = GoodColor)
+        Column(Modifier.padding(horizontal = 20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            val phase = pos?.phase
+            val name = when {
+                paused -> "Gepauzeerd"
+                phase == null -> if (state.intervalsFinished) "Klaar ✓" else state.left(now)
+                phase.type != PhaseType.RUN -> phase.type.label
+                else -> "${if (state.planned?.hills == true) "Bergop" else if (state.planned?.kind?.hard == true) "Snel" else "Lopen"} · ${phase.round} van ${state.rounds}"
             }
-            state.planned?.takeIf { it.phases.isEmpty() }?.let {
-                Text("${it.kind.label} · ${Format.km(it.distanceM.toDouble())} km", color = if (state.distanceM >= it.distanceM) GoodColor else Color.LightGray, style = MaterialTheme.typography.bodySmall)
-            }
-            if (paused && pos == null) Text("GEPAUZEERD", color = WarmupColor, fontWeight = FontWeight.Bold)
+            if (name != null) Text(name, color = SoftPink, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            Text(if (pos != null) Format.seconds(pos.remainingSec) else Format.duration(state.activeMs(now)), fontSize = if (pos == null && state.activeMs(now) >= 3_600_000) 42.sp else 52.sp, fontWeight = FontWeight.Bold, lineHeight = 54.sp)
+            phase?.paceSec?.let { Text("doel ${Format.pace(it.toDouble())} per km", color = Quiet, fontSize = 15.sp) }
             state.error?.let { ErrorText(it) }
-            Text(Format.duration(state.activeMs(now)), fontSize = if (pos != null) 20.sp else 36.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                Metric(Format.km(state.distanceM), "km")
-                Metric(Format.pace(state.currentPaceSecPerKm), "/km")
+            val hr = state.heartRate
+            val warn = state.planned?.hrWarn
+            val heart = if (hr == null || warn == null) "bpm" else if (hr <= warn) "bpm · goed" else "bpm · te hoog"
+            Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                if (pos != null) {
+                    Metric(Format.pace(state.currentPaceSecPerKm), "per km", size = 25.sp)
+                    Metric(hr.orDash(), "bpm", size = 25.sp)
+                } else {
+                    Metric(hr.orDash(), heart, size = 25.sp)
+                    Metric(Format.km(state.distanceM), "km", size = 25.sp)
+                }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                val hr = state.heartRate
-                Metric(hr.orDash(), "bpm", if (hr != null) zoneColor(HeartRateZones.zoneFor(hr, settings.maxHr)) else Color.White)
-                Metric(state.cadence.orDash(), "spm")
-            }
+            if (pos == null) Text("${Format.pace(state.currentPaceSecPerKm)} per km", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 16.sp)
+            else Text("${Format.duration(state.activeMs(now))} · ${Format.km(state.distanceM)} km", Modifier.padding(top = 6.dp), color = Quiet, fontSize = 14.sp)
         }
     }
 }
@@ -314,7 +345,7 @@ private fun ControlsPage(state: WorkoutState) {
                 onClick = { WorkoutService.toggleMetronome(context) },
                 modifier = Modifier.weight(1f),
                 secondaryLabel = { Text(if (state.metronomeOn) "BPM aan" else "BPM uit") },
-                colors = if (state.metronomeOn) ButtonDefaults.buttonColors(containerColor = RunColor) else ButtonDefaults.filledTonalButtonColors(),
+                colors = if (state.metronomeOn) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
                 label = { Text("${state.bpm}", fontWeight = FontWeight.Bold) },
             )
             FilledTonalIconButton({ WorkoutService.setBpm(context, state.bpm + 1) }, Modifier.size(44.dp)) { Text("+", fontSize = 20.sp) }
@@ -335,9 +366,13 @@ private fun AmbientWorkout(state: WorkoutState, now: Long) {
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        state.interval?.let {
+        val alert = state.alert?.takeIf { now - it.atMs < 20_000 }
+        if (alert != null) {
+            Text(alert.title, color = Color.White, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text(alert.line, color = Color.LightGray)
+        } else state.interval?.let {
             Text("${it.phase.type.label} · nog ${Format.seconds(it.remainingSec)}", color = Color.LightGray)
-        }
+        } ?: state.left(now)?.let { Text(it, color = Color.LightGray) }
         val minutes = state.activeMs(now) / 60_000
         Text("${minutes / 60}:${"${minutes % 60}".padStart(2, '0')}", color = Color.White, fontSize = 36.sp)
         Text("${Format.km(state.distanceM)} km", color = Color.White, fontSize = 22.sp)

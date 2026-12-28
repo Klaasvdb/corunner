@@ -1,6 +1,7 @@
 package nl.corunner.data
 
 import android.content.Context
+import app.haaik.data.writeSafely
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -8,7 +9,6 @@ import kotlinx.coroutines.withContext
 import nl.corunner.shared.WorkoutSummary
 import org.json.JSONArray
 import java.io.File
-import java.io.IOException
 
 /** De laatste 100 trainingen in history.json, nieuwste eerst. */
 class WorkoutHistory(context: Context) {
@@ -27,10 +27,8 @@ class WorkoutHistory(context: Context) {
     private suspend fun change(block: (List<WorkoutSummary>) -> List<WorkoutSummary>) = withContext(Dispatchers.IO) {
         lock.withLock {
             val json = JSONArray().also { a -> block(read()).forEach { a.put(it.toJson()) } }
-            // Eerst naar een tijdelijk bestand, zodat een crash de geschiedenis niet half overschrijft.
-            val tmp = File(file.parentFile, "history.json.tmp")
-            tmp.writeText(json.toString())
-            if (!tmp.renameTo(file)) throw IOException("Geschiedenis bewaren mislukt")
+            // Eerst volledig naar de opslag, zodat een lege batterij de geschiedenis niet beschadigt.
+            file.writeSafely(json.toString().encodeToByteArray())
         }
     }
 

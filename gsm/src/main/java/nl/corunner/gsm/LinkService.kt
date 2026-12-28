@@ -7,6 +7,7 @@ import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.WearableListenerService
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import nl.corunner.link.RunLink
 
 /** Ontvangt afgelopen trainingen van het horloge, ook als de app dicht is. */
@@ -22,6 +23,7 @@ class LinkService : WearableListenerService() {
                 Log.i("Corunner", "Training ontvangen")
             }
             attempt { phone.refresh() }
+            withTimeoutOrNull(15_000) { attempt { phone.sync.run() } }
         }
     }
 }
