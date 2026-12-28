@@ -40,6 +40,7 @@ docker run --rm -i --network "${NETWERK:-host}" -e ANDROID_ADB_SERVER_PORT=5039 
       a exec-out run-as $PKG cat "$f" > "$B/$(basename "$f")"
       [ "$(stat -c %s "$B/$(basename "$f")")" = "$(a shell "run-as $PKG stat -c %s $f" | tr -d "\r")" ] || fout "Backup van $f is onvolledig"
     done
+    if [ -z "$(ls "$B")" ]; then rmdir "$B"; echo "Geen backup: deze versie laat haar bestanden niet lezen. Je trainingen staan ook op je gsm."; return; fi
     echo "Backup: $B"; ls -l "$B"
   }
   zet_terug() {
@@ -57,7 +58,8 @@ docker run --rm -i --network "${NETWERK:-host}" -e ANDROID_ADB_SERVER_PORT=5039 
   case "$cmd" in
     status) a shell getprop ro.product.model; versie ;;
     backup) backup ;;
-    logboek) a exec-out run-as $PKG cat files/logboek.txt ;;
+    # Vanaf 0.5.1 is de app een gewone release: het bestand zelf is dan niet leesbaar, het systeemlogboek wel (enkel recent).
+    logboek) a exec-out run-as $PKG cat files/logboek.txt 2>/dev/null | grep -a "^20" || a logcat -d -s Corunner ;;
     installeer|vervang)
       [ -n "$apk" ] || fout "Nog geen APK. Eerst tools/bouw.sh"
       oud=$(a shell pm path $PKG | sed -n "s/^package://p" | tr -d "\r" | head -1 || true)

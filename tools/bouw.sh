@@ -28,14 +28,15 @@ docker run --rm --name corunner-bouw --memory 3500m --cpus 8 \
     tar -C /src --exclude=build -cf - ./app ./gsm ./gedeeld ./haaik/core ./gradle ./gradlew ./build.gradle.kts ./settings.gradle.kts ./gradle.properties | tar xf -
     if [ $# -gt 0 ]; then exec ./gradlew --no-daemon --console=plain "$@"; fi
     ./gradlew --no-daemon --console=plain :core:testDebugUnitTest :gedeeld:testDebugUnitTest :app:testDebugUnitTest \
-      :app:assembleDebug :gsm:assembleRelease -x :gsm:lintVitalRelease
+      :app:assembleRelease :gsm:assembleRelease -x :app:lintVitalRelease -x :gsm:lintVitalRelease
     python3 - 2>/dev/null <<PY || true
 import glob,re
 t=[re.search(r"tests=\"(\d+)\" skipped=\"(\d+)\" failures=\"(\d+)\" errors=\"(\d+)\"",open(f).read()).groups() for f in (glob.glob("/bouw/*/build/test-results/testDebugUnitTest/*.xml")+glob.glob("/bouw/haaik/core/build/test-results/testDebugUnitTest/*.xml"))]
 print("Tests: %d, overgeslagen: %d, mislukt: %d, fouten: %d"%tuple(sum(map(int,c)) for c in zip(*t)))
 PY
     versie=$(sed -n "s/.*versionName = \"\(.*\)\"/\1/p" app/build.gradle.kts)
-    uit=$versie-$(date +%Y%m%d-%H%M).apk
-    cp app/build/outputs/apk/debug/app-debug.apk "/corunner/apks/corunner-$uit"; echo "APK: /corunner/apks/corunner-$uit"
-    cp gsm/build/outputs/apk/release/gsm-release.apk "/corunner/apks/gsm-$uit"; echo "GSM: /corunner/apks/gsm-$uit"
+    nu=$(date +%Y%m%d-%H%M); uit=$versie-$nu.apk
+    gsm=$(sed -n "s/.*versionName = \"\(.*\)\"/\1/p" gsm/build.gradle.kts)-$nu.apk
+    cp app/build/outputs/apk/release/app-release.apk "/corunner/apks/corunner-$uit"; echo "APK: /corunner/apks/corunner-$uit"
+    cp gsm/build/outputs/apk/release/gsm-release.apk "/corunner/apks/gsm-$gsm"; echo "GSM: /corunner/apks/gsm-$gsm"
   ' bouw "$@"

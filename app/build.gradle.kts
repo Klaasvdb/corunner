@@ -19,8 +19,8 @@ android {
         applicationId = "nl.corunner"
         minSdk = 30
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.5.1"
     }
     signingConfigs {
         if (!sleutel.isEmpty) create("vast") {
@@ -34,7 +34,12 @@ android {
         // Allebei met dezelfde sleutel, zodat elke versie over de vorige heen kan.
         val vast = signingConfigs.findByName("vast") ?: signingConfigs.getByName("debug")
         debug { signingConfig = vast }
-        release { signingConfig = vast }
+        release {
+            signingConfig = vast
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
