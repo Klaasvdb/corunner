@@ -28,9 +28,11 @@ data class Session(
     val hrHigh: Int? = null,
     val paceSec: Int? = null,
     val note: String = "",
+    /** Herhalingen bergop, op gevoel in plaats van op tempo. */
+    val hills: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().put("id", id).put("datum", date.toString()).put("soort", kind.name).put("afstand", distanceM).put("duur", durationSec)
-        .put("noot", note).put("hrLaag", hrLow ?: JSONObject.NULL).put("hrHoog", hrHigh ?: JSONObject.NULL).put("tempo", paceSec ?: JSONObject.NULL)
+        .put("noot", note).put("bergop", hills).put("hrLaag", hrLow ?: JSONObject.NULL).put("hrHoog", hrHigh ?: JSONObject.NULL).put("tempo", paceSec ?: JSONObject.NULL)
         .put("stukken", JSONArray().also { a -> phases.forEach { a.put(JSONObject().put("soort", it.type.name).put("sec", it.durationSec).put("ronde", it.round).put("tempo", it.paceSec ?: JSONObject.NULL)) } })
 
     companion object {
@@ -39,7 +41,7 @@ data class Session(
             return Session(
                 o.getString("id"), LocalDate.parse(o.getString("datum")), Kind.valueOf(o.getString("soort")), o.getInt("afstand"), o.getInt("duur"),
                 List(a.length()) { i -> a.getJSONObject(i).let { Phase(PhaseType.valueOf(it.getString("soort")), it.getInt("sec"), it.getInt("ronde"), it.int("tempo")) } },
-                o.int("hrLaag"), o.int("hrHoog"), o.int("tempo"), o.optString("noot"),
+                o.int("hrLaag"), o.int("hrHoog"), o.int("tempo"), o.optString("noot"), o.optBoolean("bergop"),
             )
         }
     }
@@ -49,11 +51,18 @@ private fun JSONObject.int(key: String): Int? = if (isNull(key)) null else getIn
 
 enum class Aim(val label: String) { RACE("Naar een wedstrijd"), BUILD("Conditie opbouwen"), KEEP("Op peil blijven") }
 
-data class Race(val name: String, val date: LocalDate, val distanceM: Int, val targetSec: Int? = null) {
-    fun toJson(): JSONObject = JSONObject().put("naam", name).put("datum", date.toString()).put("afstand", distanceM).put("doel", targetSec ?: JSONObject.NULL)
+data class Race(val name: String, val date: LocalDate, val distanceM: Int, val targetSec: Int? = null, val climbM: Int? = null) {
+    /** Zonder opgave gaan we uit van een vlak parcours. */
+    val climbPerKm get() = (climbM ?: 0) * 1000.0 / distanceM
+    val course get() = Course.of(climbPerKm)
+
+    /** De afstand die op vlakke grond even zwaar zou zijn. */
+    val effortM get() = distanceM + Hills.extraM(distanceM, climbM ?: 0)
+
+    fun toJson(): JSONObject = JSONObject().put("naam", name).put("datum", date.toString()).put("afstand", distanceM).put("doel", targetSec ?: JSONObject.NULL).put("stijgen", climbM ?: JSONObject.NULL)
 
     companion object {
-        fun fromJson(o: JSONObject) = Race(o.getString("naam"), LocalDate.parse(o.getString("datum")), o.getInt("afstand"), o.int("doel"))
+        fun fromJson(o: JSONObject) = Race(o.getString("naam"), LocalDate.parse(o.getString("datum")), o.getInt("afstand"), o.int("doel"), o.int("stijgen"))
     }
 }
 
@@ -67,10 +76,12 @@ data class Setup(
     /** Langste training op een gewone dag, in minuten. */
     val maxMin: Int = 60,
     val maxHr: Int = 190,
+    /** Steile klimmen mogen, ook als je wedstrijd weinig hoogtemeters heeft. */
+    val steep: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().put("doel", aim.name).put("wedstrijd", race?.toJson() ?: JSONObject.NULL)
         .put("tussen", JSONArray().also { a -> tune.forEach { a.put(it.toJson()) } }).put("dagen", JSONArray(days.map { it.value }.sorted()))
-        .put("lang", longDay.value).put("maxMin", maxMin).put("maxHr", maxHr)
+        .put("lang", longDay.value).put("maxMin", maxMin).put("maxHr", maxHr).put("steil", steep)
 
     companion object {
         fun fromJson(o: JSONObject): Setup {
@@ -78,7 +89,7 @@ data class Setup(
             val d = o.getJSONArray("dagen")
             return Setup(
                 Aim.valueOf(o.getString("doel")), o.optJSONObject("wedstrijd")?.let(Race::fromJson), List(t.length()) { Race.fromJson(t.getJSONObject(it)) },
-                List(d.length()) { DayOfWeek.of(d.getInt(it)) }.toSet(), DayOfWeek.of(o.getInt("lang")), o.getInt("maxMin"), o.getInt("maxHr"),
+                List(d.length()) { DayOfWeek.of(d.getInt(it)) }.toSet(), DayOfWeek.of(o.getInt("lang")), o.getInt("maxMin"), o.getInt("maxHr"), o.optBoolean("steil"),
             )
         }
     }

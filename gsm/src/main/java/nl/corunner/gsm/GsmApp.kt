@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import nl.corunner.plan.ClimbGoal
 import nl.corunner.gsm.ui.BaseMap
 import nl.corunner.gsm.ui.OfflineMaps
 import nl.corunner.link.RunLink
@@ -26,7 +27,7 @@ import org.maplibre.android.MapLibre
 import java.time.LocalDate
 
 /** [easy]: een groene lus mag, eventueel op fietsafstand; anders liever vlak en verhard. */
-data class LoopTask(val session: String, val title: String, val km: Float, val easy: Boolean)
+data class LoopTask(val session: String, val title: String, val km: Float, val easy: Boolean, val goal: ClimbGoal? = null)
 
 class GsmApp : Application() {
     val routes by lazy { RouteStore(this) }

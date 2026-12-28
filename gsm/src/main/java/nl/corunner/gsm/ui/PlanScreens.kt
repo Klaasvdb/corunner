@@ -68,7 +68,10 @@ import nl.corunner.gsm.LoopTask
 import nl.corunner.gsm.PlanData
 import nl.corunner.gsm.phone
 import nl.corunner.plan.Aim
+import nl.corunner.plan.ClimbGoal
 import nl.corunner.plan.Coach
+import nl.corunner.plan.Course
+import nl.corunner.plan.Hills
 import nl.corunner.plan.Kind
 import nl.corunner.plan.Level
 import nl.corunner.plan.Plan
@@ -222,7 +225,8 @@ private fun Header(plan: Plan, today: LocalDate) = Column {
     val left = ChronoUnit.DAYS.between(today, r.date)
     Text(r.name.ifBlank { "Wedstrijd van ${km(r.distanceM)}" }, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
     Soft("${r.date.format(LONG_DATE)} · " + if (left > 14) "nog ${left / 7} weken" else if (left > 1) "nog $left dagen" else if (left == 1L) "morgen!" else if (left == 0L) "vandaag!" else "voorbij")
-    val hope = Vdot.predict(plan.level.vdot, r.distanceM.toDouble())
+    val hope = Vdot.predict(plan.level.vdot, r.effortM)
+    Soft(r.climbM?.let { "$it m stijgen: ${r.course.label} parcours" } ?: "Hoogtemeters niet ingevuld: het schema gaat uit van een vlak parcours.")
     Figures(
         km(r.distanceM) to "afstand", (r.targetSec?.let { Format.seconds(it) } ?: "uitlopen") to "doel", Format.seconds(hope) to "geschat nu",
         modifier = Modifier.padding(top = 10.dp),
@@ -298,7 +302,7 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
             Soft(s.date.format(LONG_DATE).replaceFirstChar { it.uppercase() } + if (coach.missed(s)) " · niet gelopen" else "")
             Figures(
                 km(s.distanceM) to "afstand", Fmt.hours(s.durationSec * 1000L) to "ongeveer",
-                (if (s.hrLow != null) "${s.hrLow}–${s.hrHigh}" else s.paceSec?.let { Format.pace(it.toDouble()) } ?: "rustig") to if (s.hrLow != null) "hartslag" else if (s.paceSec != null) "min per km" else "tempo",
+                (if (s.hrLow != null) "${s.hrLow}–${s.hrHigh}" else s.paceSec?.let { Format.pace(it.toDouble()) } ?: if (s.hills) "op gevoel" else "rustig") to if (s.hrLow != null) "hartslag" else if (s.paceSec != null) "min per km" else "tempo",
                 modifier = Modifier.padding(vertical = 14.dp),
             )
             Text(s.note)
@@ -329,6 +333,8 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
             if (run == null && s.date >= today) {
                 if (s.kind != Kind.RACE) {
                     Title("Lus")
+                    val goal = Hills.goal(plan.setup, s, plan.made)
+                    goal?.let { Soft(it.text(s), Modifier.padding(bottom = 6.dp)) }
                     if (route != null) {
                         Card({ openRoute(route.id) }, Modifier.fillMaxWidth()) {
                             Column(Modifier.padding(16.dp)) {
@@ -340,7 +346,7 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
                     }
                     val find = {
                         val easy = !s.kind.hard
-                        context.phone.loop.value = LoopTask(s.id, "${s.kind.label.lowercase()} van ${s.date.format(SHORT_DAY)}", (s.distanceM / 1000f).roundToInt().toFloat().coerceIn(2f, 32f), easy)
+                        context.phone.loop.value = LoopTask(s.id, "${s.kind.label.lowercase()} van ${s.date.format(SHORT_DAY)}", (s.distanceM / 1000f).roundToInt().toFloat().coerceIn(2f, 32f), easy, goal)
                         toMap()
                     }
                     if (route == null) Button(find, Modifier.fillMaxWidth()) { Text("Zoek een lus van ${km(s.distanceM)}") } else OutlinedButton(find, Modifier.fillMaxWidth()) { Text("Zoek een andere lus") }
@@ -358,6 +364,17 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
     }
 }
 
+/** Wat de lusmaker met hoogte doet voor deze training. */
+private fun ClimbGoal.text(s: Session): String {
+    fun meters(perKm: Double) = (perKm * s.distanceM / 10_000).roundToInt() * 10
+    return when {
+        s.hills -> "Zoek een lus met een klim waar je anderhalve minuut bergop kunt lopen."
+        s.kind.hard -> "Zo vlak mogelijk, zodat je tempo klopt."
+        low > 0 -> "Met ongeveer ${meters(low)} tot ${meters(high)} m stijgen, op weg naar je wedstrijd" + if (avoidSteep) ", maar zonder steile klimmen." else "."
+        else -> "Zonder steile klimmen" + if (s.kind == Kind.RUNWALK) "." else ", want je wedstrijd vraagt die niet."
+    }
+}
+
 /** De stukken, met gelijke herhalingen samen op een regel. */
 @Composable
 private fun Steps(s: Session) = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -366,7 +383,7 @@ private fun Steps(s: Session) = Column(verticalArrangement = Arrangement.spacedB
     val gentle = if (s.kind == Kind.RUNWALK) "wandelen" else "inlopen"
     s.phases.firstOrNull { it.type == PhaseType.WARMUP }?.let { Text("•  ${Format.seconds(it.durationSec)} $gentle") }
     runs.firstOrNull()?.let { r ->
-        Text("•  ${runs.size} × ${Format.seconds(r.durationSec)} lopen" + r.paceSec?.let { " aan ${Format.pace(it.toDouble())} per km" }.orEmpty(), fontWeight = FontWeight.SemiBold)
+        Text("•  ${runs.size} × ${Format.seconds(r.durationSec)} ${if (s.hills) "bergop" else "lopen"}" + r.paceSec?.let { " aan ${Format.pace(it.toDouble())} per km" }.orEmpty(), fontWeight = FontWeight.SemiBold)
         rest?.let { Text("    met telkens ${Format.seconds(it.durationSec)} ${if (it.type == PhaseType.WALK) "wandelen" else "heel rustig"} ertussen") }
     }
     s.phases.firstOrNull { it.type == PhaseType.COOLDOWN }?.let { Text("•  ${Format.seconds(it.durationSec)} ${if (s.kind == Kind.RUNWALK) "wandelen" else "uitlopen"}") }
@@ -402,6 +419,8 @@ fun PlanSetupScreen(done: () -> Unit) {
     var distance by rememberSaveable { mutableStateOf(km(was?.distanceM ?: 10_000).removeSuffix(" km")) }
     var date by rememberSaveable { mutableStateOf(was?.date) }
     var target by rememberSaveable { mutableStateOf(was?.targetSec?.let { Format.seconds(it) }.orEmpty()) }
+    var climb by rememberSaveable { mutableStateOf(was?.climbM?.toString().orEmpty()) }
+    var steep by rememberSaveable { mutableStateOf(before?.steep ?: false) }
     var tune by remember { mutableStateOf(before?.tune.orEmpty().filter { it.date > today }) }
     var adding by remember { mutableStateOf(false) }
     var days by remember { mutableStateOf(before?.days ?: setOf(DayOfWeek.TUESDAY, DayOfWeek.THURSDAY, DayOfWeek.SUNDAY)) }
@@ -422,6 +441,7 @@ fun PlanSetupScreen(done: () -> Unit) {
     fun make() {
         val m = meters(distance)
         val sec = if (target.isBlank()) null else seconds(target)
+        val up = climb.trim().toIntOrNull()
         val on = date
         val ask = learned == null || own
         val told = knownKm.isNotBlank() || knownTime.isNotBlank()
@@ -429,6 +449,7 @@ fun PlanSetupScreen(done: () -> Unit) {
             aim == Aim.RACE && (m == null || m !in 1000..60_000) -> "Vul een afstand tussen 1 en 60 km in."
             aim == Aim.RACE && on == null -> "Kies de datum van je wedstrijd."
             aim == Aim.RACE && target.isNotBlank() && (sec == null || !likely(sec, m!!)) -> "Schrijf je streeftijd als 55:00 of 1:55:00, en kijk na of ze bij de afstand past."
+            aim == Aim.RACE && climb.isNotBlank() && (up == null || up < 0 || up * 1000.0 / m!! > 150) -> "Vul de hoogtemeters van je wedstrijd in als een getal, bijvoorbeeld 80, of laat ze leeg."
             days.size !in 2..6 -> "Kies twee tot zes loopdagen; minstens een dag rust hoort erbij."
             hr == null -> "Een maximale hartslag ligt tussen 120 en 230."
             ask && (number(week) == null || number(longest) == null) -> "Vul in hoeveel je nu loopt; 0 mag ook."
@@ -437,7 +458,7 @@ fun PlanSetupScreen(done: () -> Unit) {
             else -> null
         }
         if (error != null) return
-        val setup = Setup(aim, if (aim == Aim.RACE) Race(name.trim().take(40), on!!, m!!, sec) else null, tune.filter { aim != Aim.RACE || it.date < on!! }, days, if (longDay in days) longDay else days.max(), maxMin.roundToInt(), hr!!)
+        val setup = Setup(aim, if (aim == Aim.RACE) Race(name.trim().take(40), on!!, m!!, sec, up) else null, tune.filter { aim != Aim.RACE || it.date < on!! }, days, if (longDay in days) longDay else days.max(), maxMin.roundToInt(), hr!!, steep)
         val level = if (ask) Level.told(number(week)!!, number(longest)!!, meters(knownKm)?.toDouble(), seconds(knownTime)) else learned
         context.phone.scope.launch { context.phone.change { it.copy(plan = Plan(setup, level, today, Planner(setup, level).build(today)), closed = emptySet(), loops = emptyMap()) } }
         done()
@@ -456,6 +477,19 @@ fun PlanSetupScreen(done: () -> Unit) {
                     Field("Afstand in km", distance, Modifier.weight(1f)) { distance = it }
                     Field("Streeftijd", target, Modifier.weight(1f), "Mag leeg", KeyboardType.Text) { target = it }
                 }
+                Field("Hoogtemeters van het parcours", climb, Modifier.fillMaxWidth().padding(top = 6.dp), "Mag leeg", KeyboardType.Number) { climb = it }
+                val far = meters(distance)?.takeIf { it >= 1000 }
+                val course = if (far == null) Course.FLAT else Course.of((climb.trim().toIntOrNull() ?: 0) * 1000.0 / far)
+                Soft(
+                    when {
+                        climb.isBlank() -> "Leeg betekent vlak. Je vindt het getal meestal op de site van de wedstrijd."
+                        course == Course.HILLY -> "Heuvelachtig: je schema krijgt trainingen bergop en lussen met steeds meer klimwerk."
+                        course == Course.ROLLING -> "Glooiend: je lussen krijgen geleidelijk wat meer klimwerk."
+                        else -> "Vlak: je trainingen blijven weg van steile klimmen."
+                    },
+                    Modifier.padding(top = 4.dp),
+                )
+                if (course != Course.HILLY) Steep(steep) { steep = it }
                 DateButton(date, "Kies de datum", Modifier.padding(vertical = 8.dp)) { date = it }
                 OutlinedTextField(name, { name = it }, Modifier.fillMaxWidth(), label = { Text("Naam (mag leeg)") }, singleLine = true)
             }
@@ -580,6 +614,11 @@ fun PlanSettingsScreen(back: () -> Unit) {
             Reminder("De avond ervoor", data.eveBefore, data.eveAt, { on -> ask(on); change { it.copy(eveBefore = on) } }) { m -> change { it.copy(eveAt = m) } }
             Reminder("Op de dag zelf", data.sameDay, data.dayAt, { on -> ask(on); change { it.copy(sameDay = on) } }) { m -> change { it.copy(dayAt = m) } }
             Soft("Met het weer erbij als je een lus of vertrekpunt hebt. Het tijdstip kan enkele minuten schuiven.")
+            data.plan?.setup?.takeIf { it.aim == Aim.RACE && it.race != null && it.race?.course != Course.HILLY }?.let { s ->
+                Title("Hoogtemeters")
+                Steep(s.steep) { on -> change { d -> d.copy(plan = d.plan?.let { it.copy(setup = it.setup.copy(steep = on)) }) } }
+                Soft("Geldt voor nieuwe lussen. Snelle trainingen blijven vlak.")
+            }
             Title("Eerst fietsen")
             var bike by remember(data.bikeKm) { mutableStateOf(data.bikeKm.toFloat()) }
             Text(if (bike < 1) "Enkel lussen vanaf je vertrekpunt" else "Zoek ook lussen tot ${bike.roundToInt()} km verder")
@@ -596,6 +635,12 @@ fun PlanSettingsScreen(back: () -> Unit) {
             Soft("Deze blijven op je telefoon en gaan niet mee in een back-up. Een kaart- of weerdienst krijgt wel het gebied te zien waarin je zoekt; de weerdienst op tien kilometer nauwkeurig.", Modifier.padding(top = 6.dp))
         }
     }
+}
+
+@Composable
+private fun Steep(on: Boolean, set: (Boolean) -> Unit) = Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+    Text("Steile klimmen toelaten bij rustige en lange lopen", Modifier.weight(1f))
+    Switch(on, set)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

@@ -83,6 +83,9 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.haaik.core.Bounds
+import app.haaik.core.Relief
+import app.haaik.core.Slope
 import app.haaik.core.Fmt
 import app.haaik.core.Geo
 import app.haaik.core.Highlight
@@ -94,6 +97,7 @@ import app.haaik.data.Net
 import app.haaik.data.RouteStore
 import app.haaik.data.attempt
 import kotlinx.coroutines.flow.filterNotNull
+import nl.corunner.plan.ClimbGoal
 import nl.corunner.gsm.LoopChoice
 import nl.corunner.gsm.LoopTask
 import nl.corunner.gsm.StartPoint
@@ -152,6 +156,14 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
     var task by mutableStateOf<LoopTask?>(null)
         private set
 
+    /** Steile klimmen toch toelaten, enkel voor deze zoektocht. */
+    var steep by mutableStateOf(false)
+    private val goal get() = task?.goal?.let { if (steep && it.avoidSteep) it.copy(high = 99.0, avoidSteep = false) else it }
+
+    /** Een eerlijke kanttekening bij wat er gevonden is. */
+    var remark by mutableStateOf<String?>(null)
+        private set
+
     /** Een duidelijk mooiere lus op fietsafstand, als vraag. */
     var ride by mutableStateOf<Ride?>(null)
         private set
@@ -164,6 +176,7 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
         mode(false)
         task = t
         km = t.km
+        steep = false
         if (usual == null) usual = taste
         // Voor snelle trainingen: harde ondergrond en geen omwegen langs bezienswaardigheden. Je eigen voorkeur blijft bewaard.
         saved = if (t.easy) usual!! else Taste(forest = false, unpaved = false, water = false, highlights = false, run = true, paved = true)
@@ -196,6 +209,7 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
         job = null
         pins = emptyList()
         found = emptyList()
+        remark = null
         error = null
         busy = null
         bikeJob?.cancel()
@@ -269,20 +283,24 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
         found = emptyList()
         bikeJob?.cancel()
         ride = null
+        remark = null
         remember()
         work("Zoeken…") {
             val target = km * 1000.0
             val area = phone.areas.load(lat, lon, PathGraph.radiusFor(target)) { busy = it }
             places = area.highlights
+            val goal = goal
+            val relief = relief(area.bounds, goal)
             busy = "Mooiste lussen uitzoeken…"
-            val out = withContext(Dispatchers.Default) {
-                rank(area.graph.loops(lat, lon, target, taste, area.highlights, 6, { !isActive }) { i, n -> part = i.toFloat() / n }, familiar(), target).take(3)
+            val known = familiar()
+            val all = withContext(Dispatchers.Default) {
+                area.graph.loops(lat, lon, target, taste, area.highlights, if (goal == null) 6 else 10, { !isActive }, relief) { i, n -> part = i.toFloat() / n }.sortedByDescending { worth(it, known, target) }
             }
+            val out = if (goal == null) all.take(3) else fitting(all, goal) { worth(it, known, target) }
             if (out.isEmpty()) error = "Geen goede lus van ${km.roundToInt()} km gevonden vanaf hier. Kies een andere afstand of een plek dichter bij paden." else {
                 show(out, fit = true)
-                // Bij een snelle training is vlak het belangrijkst.
-                if (task?.easy == false && found.all { it.route.line.hasElevation }) found = found.sortedBy { it.route.line.climb().first / it.route.lengthM }
-                if (task?.easy == true) lookFurther(lat, lon, target, out.maxOf { green(it) })
+                if (goal != null) remark = remark(goal)
+                if (task?.easy == true) lookFurther(lat, lon, target, out.maxOf { green(it) }, goal)
             }
         }
     }
@@ -293,15 +311,55 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Liever een lus die je de laatste twee maanden niet liep, en dicht bij de gevraagde afstand. */
-    private fun rank(all: List<ScenicRoute>, known: Familiar, target: Double) = all.sortedByDescending { r ->
+    private fun worth(r: ScenicRoute, known: Familiar, target: Double): Double {
         val l = r.route.line
-        r.score - 0.5 * known.share((0 until l.size).map { doubleArrayOf(l.lat[it], l.lon[it]) }) - 2 * (kotlin.math.abs(r.route.lengthM - target) / target - 0.05).coerceAtLeast(0.0)
+        return r.score - 0.5 * known.share((0 until l.size).map { doubleArrayOf(l.lat[it], l.lon[it]) }) - 2 * (kotlin.math.abs(r.route.lengthM - target) / target - 0.05).coerceAtLeast(0.0)
+    }
+
+    private suspend fun relief(b: Bounds, goal: ClimbGoal?, quiet: Boolean = false): Relief? {
+        val want = when {
+            goal == null -> return null
+            goal.high <= 5 -> Slope.FLAT
+            goal.avoidSteep -> Slope.GENTLE
+            goal.low > 0 -> Slope.HILLY
+            else -> return null
+        }
+        if (!quiet) busy = "Hoogte ophalen…"
+        return attempt { phone.maps.heights(b, true)?.let { g -> withContext(Dispatchers.Default) { Relief(g.smooth(1), want) } } }.getOrNull()
+    }
+
+    /** De drie lussen die het best bij de gewenste hoogtemeters passen. Een steile klim vermijden gaat voor op al de rest. */
+    private suspend fun fitting(all: List<ScenicRoute>, goal: ClimbGoal, quiet: Boolean = false, worth: (ScenicRoute) -> Double): List<ScenicRoute> {
+        if (!quiet) {
+            busy = "Hoogtemeters vergelijken…"
+            part = -1f
+        }
+        val known = all.map { r ->
+            val full = r.with(phone.elevation.fill(r.route))
+            // Andersom kan dezelfde helling een zachte klim en een steile afdaling zijn.
+            val back = full.with(full.route.reversed())
+            if (goal.avoidSteep && back.route.line.steepM() < full.route.line.steepM()) back else full
+        }
+        val calm = known.filter { goal.avoidSteep && it.route.line.hasElevation && it.route.line.steepM() == 0.0 }
+        return calm.ifEmpty { known }.sortedByDescending { r ->
+            val up = perKm(r)
+            worth(r) - (maxOf(up - goal.high, goal.low - up, 0.0) / 10) - if (goal.avoidSteep) 10 * r.route.line.steepM() / r.route.lengthM else 0.0
+        }.take(3)
+    }
+
+    private fun perKm(r: ScenicRoute) = r.route.line.climb().first * 1000 / r.route.lengthM
+
+    private fun remark(goal: ClimbGoal): String? = when {
+        found.any { !it.route.line.hasElevation } -> "De hoogte is nu niet bekend. Kijk zelf even naar steile klimmen."
+        goal.avoidSteep && found.all { it.route.line.steepM() > 0 } -> "Zonder steile klim vond ik hier niets. Dit zijn de zachtste lussen."
+        goal.low > 0 && found.all { perKm(it) < goal.low } -> "Meer klimmen vond ik hier niet. Voor deze training zoek je minstens ${goal.low.roundToInt()} m stijgen per km."
+        else -> null
     }
 
     private fun green(r: ScenicRoute) = r.mix.forest + 0.7 * r.mix.unpaved + 0.4 * r.mix.nature + 0.4 * r.mix.water - r.mix.noise
 
     /** Zoekt op de achtergrond of er op fietsafstand iets duidelijk mooiers is. Mislukt dat, dan merk je er niets van. */
-    private fun lookFurther(lat: Double, lon: Double, target: Double, here: Double) {
+    private fun lookFurther(lat: Double, lon: Double, target: Double, here: Double, goal: ClimbGoal?) {
         bikeJob = viewModelScope.launch {
             val reach = phone.plans.load().bikeKm * 1000.0
             if (reach <= 0 || here > ENOUGH) return@launch
@@ -309,14 +367,19 @@ class DiscoverModel(app: Application) : AndroidViewModel(app) {
             val best = attempt {
                 val area = phone.areas.load(lat, lon, minOf(reach + target * 0.25, 8000.0)) { }
                 val known = familiar()
+                val relief = relief(area.bounds, goal, quiet = true)
                 withContext(Dispatchers.Default) {
                     area.graph.startSpots(lat, lon, maxOf(1200.0, target * 0.15), reach).mapNotNull { (la, lo) ->
-                        rank(area.graph.loops(la, lo, target, taste, area.highlights, 2, { !isActive }), known, target).firstOrNull()?.let { Ride(it, Geo.distance(lat, lon, la, lo) * BIKE_DETOUR) }
+                        area.graph.loops(la, lo, target, taste, area.highlights, 2, { !isActive }, relief).maxByOrNull { worth(it, known, target) }?.let { Ride(it, Geo.distance(lat, lon, la, lo) * BIKE_DETOUR) }
                     }.maxByOrNull { green(it.loop) }
                 }
             }.getOrNull()
             riding = false
-            if (best != null && green(best.loop) > here + CLEARLY) ride = best.copy(loop = best.loop.with(phone.elevation.fill(best.loop.route)))
+            if (best != null && green(best.loop) > here + CLEARLY) {
+                val loop = if (goal == null) best.loop.with(phone.elevation.fill(best.loop.route)) else fitting(listOf(best.loop), goal, quiet = true) { 0.0 }.first()
+                // Fietsen naar een lus met een klim die je net wil vermijden, heeft geen zin.
+                if (goal?.avoidSteep != true || loop.route.line.steepM() == 0.0) ride = best.copy(loop = loop)
+            }
         }
     }
 
@@ -545,7 +608,7 @@ private fun LoopPanel(model: DiscoverModel) = Column {
     } else {
         Slider(model.km, { model.km = it.roundToInt().toFloat() }, valueRange = 2f..32f, steps = 29)
         TasteChips(model)
-        Button({ model.search() }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(if (model.task?.easy == false) "Zoek vlakke lussen" else "Zoek mooie routes") }
+        Button({ model.search() }, Modifier.fillMaxWidth().padding(top = 8.dp)) { Text(if (model.task?.goal?.let { it.high <= 5 } == true) "Zoek vlakke lussen" else if (model.task?.goal?.let { it.low > 0 } == true) "Zoek lussen met klimwerk" else "Zoek mooie routes") }
         if (starts.none { it.lat to it.lon == model.pins.first() }) TextButton({ naming = true }) { Text("Bewaar als vertrekpunt") }
     }
     if (naming) {
@@ -565,6 +628,7 @@ private fun LoopPanel(model: DiscoverModel) = Column {
 private fun TasteChips(model: DiscoverModel) = Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
     val t = model.taste
     FilterChip(t.forest, { model.taste = t.copy(forest = !t.forest) }, { Text("Bos") })
+    if (model.task?.goal?.avoidSteep == true) FilterChip(model.steep, { model.steep = !model.steep }, { Text("Steile klimmen mag") })
     // Een van beide, of geen: dan maakt de ondergrond niet uit.
     FilterChip(t.unpaved && !t.paved, { model.taste = if (t.unpaved && !t.paved) t.copy(unpaved = false) else t.copy(unpaved = true, paved = false) }, { Text("Onverhard") })
     FilterChip(t.paved, { model.taste = t.copy(paved = !t.paved, unpaved = false) }, { Text("Verhard") })
@@ -611,6 +675,10 @@ private fun Results(model: DiscoverModel, more: Boolean, toggle: () -> Unit, kee
     val pace = rememberPace()
     val context = LocalContext.current
     Figures(Fmt.dist(r.route.lengthM) to "afstand", Fmt.hours(pace.timeMs(r.route.lengthM, climb)) to if (pace.learned) "jouw tempo" else "ongeveer", if (r.route.line.hasElevation) "${climb.roundToInt()} m" to "stijging" else "–" to "stijging")
+    if (model.task?.goal != null && r.route.line.hasElevation) r.route.line.steepM().let { s ->
+        Soft(if (s == 0.0) "Geen steile klimmen" else "${Fmt.dist(s)} steil bergop", Modifier.padding(top = 6.dp))
+    }
+    model.remark?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error) }
     // Eerst de knoppen, dan pas de details: zo hoef je nooit te scrollen om te bewaren.
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {
         Button(keep, Modifier.weight(1f)) { Text(if (model.task != null) "Kies deze lus" else "Bewaar route") }

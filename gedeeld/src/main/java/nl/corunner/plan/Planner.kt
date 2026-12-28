@@ -17,11 +17,15 @@ class Planner(private val setup: Setup, private val level: Level) {
     private val days = setup.days.sorted()
     private val longDay = if (setup.longDay in days) setup.longDay else days.last()
     private val race = setup.race.takeIf { setup.aim == Aim.RACE }
-    private val racePace: Int? = race?.let { (it.targetSec ?: Vdot.predict(level.vdot, it.distanceM.toDouble())) * 1000 / it.distanceM }
+    private val racePace: Int? = race?.let { (it.targetSec ?: Vdot.predict(level.vdot, it.effortM)) * 1000 / it.effortM }?.roundToInt()
+
+    private val hilly = race?.course == Course.HILLY
+    private lateinit var made: LocalDate
 
     private class Week(val km: Double, val long: Double, val stage: Int?)
 
     fun build(from: LocalDate): List<Session> {
+        made = from
         val first = from.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val count = if (race != null) (ChronoUnit.WEEKS.between(first, race.date).toInt() + 1).coerceAtLeast(1) else OPEN_WEEKS
         val weeks = volumes(count)
@@ -93,7 +97,7 @@ class Planner(private val setup: Setup, private val level: Level) {
             else -> 32.0
         }
         // Langer dan drie uur trainen kost meer dan het oplevert.
-        return minOf(maxOf(km, minOf(level.longestKm, 32.0)), 3 * 3600.0 / level.easy)
+        return minOf(maxOf(km, minOf(level.longestKm, 32.0)), 3 * 3600.0 / (level.easy * (race?.let { it.effortM / it.distanceM } ?: 1.0)))
     }
 
     // --- Een week ---
@@ -156,30 +160,38 @@ class Planner(private val setup: Setup, private val level: Level) {
     private fun id(d: LocalDate) = d.toString()
     private fun hr(part: Double) = (setup.maxHr * part).roundToInt()
 
+    /** Hoeveel langer een rustige loop duurt door het klimmen dat erbij hoort. */
+    private fun slow(kind: Kind, date: LocalDate): Double {
+        val goal = if (race == null || !::made.isInitialized) null else Hills.goal(setup, kind, false, date, made)
+        val perKm = goal?.takeIf { it.low > 0 }?.let { (it.low + it.high) / 2 } ?: 0.0
+        return 1 + Hills.extraM(1000, perKm.roundToInt()) / 1000
+    }
+
     /** Naar halve kilometers, en niet langer dan je op een gewone dag tijd hebt. */
-    private fun trim(km: Double, maxMin: Int?): Int {
-        val most = maxMin?.let { it * 60.0 / level.easy } ?: 99.0
+    private fun trim(km: Double, maxMin: Int?, slow: Double): Int {
+        val most = maxMin?.let { it * 60.0 / (level.easy * slow) } ?: 99.0
         val half = (minOf(km, most) * 2).let { if (km > most) it.toInt() else it.roundToInt() }
         return half.coerceAtLeast(4) * 500
     }
 
-    fun easy(date: LocalDate, km: Double) = trim(km, setup.maxMin).let {
-        Session(id(date), date, Kind.EASY, it, it * level.easy / 1000, hrLow = hr(0.62), hrHigh = hr(0.78), note = "Zo rustig dat je nog vlot kunt praten.")
+    fun easy(date: LocalDate, km: Double) = slow(Kind.EASY, date).let { slow -> trim(km, setup.maxMin, slow) to slow }.let { (it, slow) ->
+        Session(id(date), date, Kind.EASY, it, (it * level.easy * slow / 1000).toInt(), hrLow = hr(0.62), hrHigh = hr(0.78), note = "Zo rustig dat je nog vlot kunt praten.")
     }
 
-    private fun long(date: LocalDate, km: Double) = trim(km, null).let {
-        Session(id(date), date, Kind.LONG, it, it * level.easy / 1000, hrLow = hr(0.62), hrHigh = hr(0.80), note = "Rustig tempo. De tijd op je benen telt, niet de snelheid.")
+    private fun long(date: LocalDate, km: Double) = trim(km, null, 1.0).let {
+        Session(id(date), date, Kind.LONG, it, (it * level.easy * slow(Kind.LONG, date) / 1000).toInt(), hrLow = hr(0.62), hrHigh = hr(0.80), note = "Rustig tempo. De tijd op je benen telt, niet de snelheid.")
     }
 
     private fun race(r: Race, main: Boolean) = Session(
-        id(r.date), r.date, Kind.RACE, r.distanceM, r.targetSec ?: Vdot.predict(level.vdot, r.distanceM.toDouble()),
-        paceSec = (r.targetSec ?: Vdot.predict(level.vdot, r.distanceM.toDouble())) * 1000 / r.distanceM,
-        note = r.name.ifBlank { if (main) "Je wedstrijd" else "Tussenwedstrijd" } + ". Start rustiger dan je denkt te kunnen.",
+        id(r.date), r.date, Kind.RACE, r.distanceM, r.targetSec ?: Vdot.predict(level.vdot, r.effortM),
+        paceSec = (r.targetSec ?: Vdot.predict(level.vdot, r.effortM)) * 1000 / r.distanceM,
+        note = r.name.ifBlank { if (main) "Je wedstrijd" else "Tussenwedstrijd" } + ". Start rustiger dan je denkt te kunnen." + if (r.course == Course.HILLY) " Loop bergop op gevoel, niet op tempo." else "",
     )
 
     private fun fast(date: LocalDate, n: Int, progress: Double, left: Int, weekKm: Double): Session {
         val weekSec = weekKm * level.easy
         val far = (race?.distanceM ?: 10_000) > 12_000
+        if (hilly && progress < 0.25) return built(date, Kind.INTERVAL, 6, 30, 90, null, "Korte stukken bergop: vlot, met kleine passen. Loop telkens rustig terug naar beneden.", true)
         if (progress < 0.25) return built(date, Kind.INTERVAL, 6, 30, 90, level.interval, "Korte versnellingen: vlot en ontspannen, geen sprint.")
         if (racePace != null && left in 1..4 && n % 2 == 0) {
             val sec = if (far) 600 else 300
@@ -189,13 +201,14 @@ class Planner(private val setup: Setup, private val level: Level) {
             val sec = if (progress < 0.5) 360 else 480
             return built(date, Kind.TEMPO, times(weekSec * 0.12, sec, 2, 4), sec, 90, level.threshold, "Stevig maar beheerst: je kunt nog een paar woorden zeggen.")
         }
+        if (hilly) return built(date, Kind.INTERVAL, times(weekSec * 0.08, 90, 4, 8), 90, 120, null, "Stevig bergop op gevoel, telkens dezelfde klim. Loop rustig terug naar beneden.", true)
         val sec = if (progress < 0.5) 120 else 180
         return built(date, Kind.INTERVAL, times(weekSec * 0.09, sec, 3, 6), sec, 120, level.interval, "Hard, maar de laatste herhaling moet even snel lukken als de eerste.")
     }
 
     private fun times(budgetSec: Double, sec: Int, min: Int, max: Int) = (budgetSec / sec).toInt().coerceIn(min, max)
 
-    private fun built(date: LocalDate, kind: Kind, repeats: Int, sec: Int, rest: Int, pace: Int, note: String): Session {
+    private fun built(date: LocalDate, kind: Kind, repeats: Int, sec: Int, rest: Int, pace: Int?, note: String, hills: Boolean = false): Session {
         val limit = setup.maxMin * 60
         var reps = repeats
         var warm = 600
@@ -211,7 +224,7 @@ class Planner(private val setup: Setup, private val level: Level) {
             add(Phase(PhaseType.COOLDOWN, warm - 120))
         }
         val m = phases.sumOf { it.durationSec * 1000.0 / (it.paceSec ?: (level.easy * 1.05).toInt()) }
-        return Session(id(date), date, kind, (m / 100).roundToInt() * 100, phases.sumOf { it.durationSec }, phases, paceSec = pace, note = note)
+        return Session(id(date), date, kind, (m / 100).roundToInt() * 100, phases.sumOf { it.durationSec }, phases, paceSec = pace, note = note, hills = hills)
     }
 
     // --- Beginnen met lopen ---
@@ -264,7 +277,7 @@ class Planner(private val setup: Setup, private val level: Level) {
             }
             if (r.targetSec != null) {
                 val weeks = ChronoUnit.WEEKS.between(p.made, r.date).coerceIn(0, 24)
-                val hope = Vdot.predict(p.level.vdot * (1 + weeks * 0.004), r.distanceM.toDouble())
+                val hope = Vdot.predict(p.level.vdot * (1 + weeks * 0.004), r.effortM)
                 if (r.targetSec < hope * 0.97) add("Je streeftijd is erg scherp. Volgens je niveau nu en een goede voorbereiding lijkt ${nl.corunner.shared.Format.seconds(hope)} haalbaar.")
             }
         }

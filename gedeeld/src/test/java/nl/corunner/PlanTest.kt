@@ -1,8 +1,11 @@
 package nl.corunner
 
 import nl.corunner.plan.Aim
+import nl.corunner.plan.ClimbGoal
 import nl.corunner.plan.Coach
+import nl.corunner.plan.Course
 import nl.corunner.plan.Familiar
+import nl.corunner.plan.Hills
 import nl.corunner.plan.Kind
 import nl.corunner.plan.Level
 import nl.corunner.plan.Plan
@@ -47,6 +50,54 @@ class PlanTest {
         assertEquals(41.5 * 60, Vdot.predict(v, 10_000.0).toDouble(), 20.0)
         assertEquals(1200.0, Vdot.predict(v, 5000.0).toDouble(), 2.0)
         assertTrue(Vdot.pace(v, 0.66) > Vdot.pace(v, 0.88) && Vdot.pace(v, 0.88) > Vdot.pace(v, 0.975))
+    }
+
+    private fun toRace(climb: Int?, steep: Boolean = false, m: Int = 10_000) = plan(Setup(Aim.RACE, Race("", monday.plusWeeks(12).plusDays(6), m, climbM = climb), steep = steep), Level(25.0, 9.0, 42.0))
+    private fun Plan.goals(k: Kind) = sessions.filter { it.kind == k && !it.hills }.map { Hills.goal(setup, it, made) }
+
+    @Test
+    fun vlakkeWedstrijdVermijdtSteileKlimmen() {
+        for (p in listOf(toRace(null), toRace(30))) {
+            assertEquals(Course.FLAT, p.setup.race!!.course)
+            assertTrue((p.goals(Kind.EASY) + p.goals(Kind.LONG)).all { it == ClimbGoal(0.0, 10.0, true) })
+            assertTrue((p.goals(Kind.TEMPO) + p.goals(Kind.INTERVAL)).all { it!!.high == 5.0 && it.avoidSteep })
+            assertTrue(p.sessions.none { it.hills })
+        }
+        // Toegelaten: rustig mag overal, snel blijft vlak.
+        val free = toRace(30, steep = true)
+        assertTrue((free.goals(Kind.EASY) + free.goals(Kind.LONG)).all { it == null })
+        assertTrue(free.goals(Kind.TEMPO).all { it!!.avoidSteep })
+        assertTrue(toRace(100).goals(Kind.LONG).all { it!!.avoidSteep && it.high > 0 })
+        assertFalse(toRace(100, steep = true).goals(Kind.LONG).first()!!.avoidSteep)
+    }
+
+    @Test
+    fun heuvelwedstrijdBouwtKlimwerkOp() {
+        val p = toRace(300)
+        assertTrue(p.sessions.any { it.hills } && p.sessions.filter { it.hills }.all { it.paceSec == null && it.kind == Kind.INTERVAL && it.phases.all { f -> f.paceSec == null } })
+        val g = p.goals(Kind.LONG).map { it!! }
+        assertTrue(g.none { it.avoidSteep })
+        g.zipWithNext().forEach { (a, b) -> assertTrue(b.high >= a.high - 1e-9) }
+        assertTrue("${g.first()} ${g.last()}", g.first().high < 20 && g.last().high > 30)
+        assertTrue(p.goals(Kind.EASY).last()!!.let { it.low == 0.0 && it.avoidSteep })
+        // Op tijd blijven, ook als klimmen langer duurt.
+        assertTrue(p.sessions.filter { it.kind == Kind.EASY }.all { it.durationSec <= 61 * 60 })
+        val flat = toRace(null)
+        assertTrue(p.sessions.last().durationSec > flat.sessions.last().durationSec * 1.05)
+        // De tempo's zelf blijven gelijkwaardig: het parcours is trager, niet jij.
+        assertEquals(10_000 + 300 * 8.0, p.setup.race!!.effortM, 1.0)
+    }
+
+    @Test
+    fun hoogteBlijftBewaardEnOudeSchemasLezen() {
+        val p = toRace(300, steep = true)
+        assertEquals(p, Plan.fromJson(JSONObject(p.toJson().toString())))
+        val old = p.toJson()
+        old.getJSONObject("keuzes").apply { remove("steil"); getJSONObject("wedstrijd").remove("stijgen") }
+        old.getJSONArray("sessies").let { a -> for (i in 0 until a.length()) a.getJSONObject(i).remove("bergop") }
+        val read = Plan.fromJson(JSONObject(old.toString()))
+        assertNull(read.setup.race!!.climbM)
+        assertFalse(read.setup.steep || read.sessions.any { it.hills })
     }
 
     /** De regels moeten voor elke combinatie gelden, niet enkel voor een voorbeeld. */

@@ -6,6 +6,7 @@ Tab **Schema** op de gsm. De rekenregels staan in `gedeeld/…/plan/` en gebruik
 |---|---|
 | `Fitness.kt` | Niveau: kilometers per week, langste loop en conditie (VDOT, formules van Daniels en Gilbert) |
 | `Planner.kt` | Maakt het schema |
+| `Hills.kt` | Hoeveel hoogtemeters bij een training passen |
 | `Coach.kt` | Koppelt trainingen aan het schema en doet voorstellen |
 | `Familiar.kt` | Waar je de laatste twee maanden liep, voor afwisseling |
 | `Weather.kt` | Leest de voorspelling van Open-Meteo |
@@ -31,6 +32,23 @@ Zijn er bruikbare trainingen van de laatste 120 dagen, dan komt je niveau daarui
 
 `PlanTest.elkSchemaIsVeilig` controleert dit voor 1200 combinaties van afstand, tijd, dagen en niveau.
 
+## Hoogtemeters
+
+Je vult de hoogtemeters van je wedstrijd in; leeg telt als vlak.
+
+| Parcours | Rustige en lange lopen | Snelle trainingen |
+|---|---|---|
+| Vlak (onder 8 m per km) | geen steile klimmen | zo vlak mogelijk |
+| Glooiend (8 tot 15) | geleidelijk meer klimwerk, geen steile klimmen | zo vlak mogelijk |
+| Heuvelachtig (vanaf 15) | geleidelijk meer klimwerk, steil mag | intervallen worden herhalingen bergop op gevoel; tempolopen blijven vlak |
+
+- Steil is minstens 5% bergop over 150 m, gemeten op afgevlakte hoogte. De bron heeft een punt per 24 m: een heel kort steil stukje kan ontsnappen.
+- **Steile klimmen toelaten** kan voor het hele schema of voor een enkele zoektocht.
+- Het klimwerk groeit van 40% van je wedstrijd naar alles, twee weken vooraf. De laatste week weinig.
+- Verwachte tijd en wedstrijdtempo rekenen klimmen om naar extra vlakke meters (2 tot 10 per meter stijgen). Dat is een schatting.
+- Steile paden worden al bij het zoeken duurder. Is er toch geen lus zonder steile klim, dan zegt de app dat.
+- Zonder wedstrijd letten alleen snelle trainingen en loop-wandeltrainingen op hoogte.
+
 ## Voorstellen
 
 Er verandert niets zonder goedkeuring. In deze volgorde:
@@ -46,7 +64,7 @@ Er verandert niets zonder goedkeuring. In deze volgorde:
 
 Een lus zoeken gebeurt op verzoek, vanuit een training. De afstand staat dan klaar.
 
-- Rustige en lange lopen volgen je gewone voorkeur (bos, onverhard…). Snelle trainingen krijgen harde ondergrond, de vlakste lus eerst.
+- Rustige en lange lopen volgen je gewone voorkeur (bos, onverhard…). Snelle trainingen krijgen harde ondergrond. Hoogte: zie hierboven.
 - Lussen die je onlangs liep of die meer dan 5% afwijken, zakken in de lijst.
 - **Eerst fietsen**: is er binnen de ingestelde afstand (standaard 5 km) een duidelijk groenere lus, dan vraagt de app of je die wilt zien. Het vertrekpunt gaat naar je eigen navigatie-app.
 
