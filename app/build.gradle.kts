@@ -19,8 +19,8 @@ android {
         applicationId = "nl.corunner"
         minSdk = 30
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.5.1"
+        versionCode = 8
+        versionName = "0.5.2"
     }
     signingConfigs {
         if (!sleutel.isEmpty) create("vast") {
