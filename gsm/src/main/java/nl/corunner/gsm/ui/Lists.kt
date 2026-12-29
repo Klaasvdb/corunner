@@ -313,12 +313,16 @@ private fun Zones(ms: List<Long>) = Column(verticalArrangement = Arrangement.spa
 
 // --- Horloge --------------------------------------------------------------------------------------------------------
 
+/** De repo is privé: de app kan zelf niet kijken of er iets nieuws is, de browser waarin je aangemeld bent wel. */
+private const val RELEASES = "https://github.com/Klaasvdb/corunner/releases"
+
 private class Watch(val name: String?, val ready: Boolean)
 
 @Composable
 fun WatchScreen(alerts: () -> Unit, sync: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val open = LocalUriHandler.current
     var turn by remember { mutableIntStateOf(0) }
     val watch by produceState<Watch?>(null, turn) {
         // Blijft kijken zolang dit scherm open is: verbindingen komen en gaan.
@@ -353,6 +357,14 @@ fun WatchScreen(alerts: () -> Unit, sync: () -> Unit) {
             val s = state
             Soft(if (s?.key == null) "Bewaar je schema, trainingen en routes ook op je eigen server." else s.problem ?: if (s.okAt > 0) "Laatst gelukt: ${Fmt.date(s.okAt)}, ${Fmt.time(s.okAt)}" else "Gekoppeld")
             OutlinedButton(sync, Modifier.padding(top = 6.dp)) { Text(if (s?.key == null) "Koppel met je server" else "Bekijk") }
+            Title("Corunner bijwerken")
+            Soft("Deze app is versie ${BuildConfig.VERSION_NAME}. Of er een nieuwere is, zie je op GitHub. Meld je daar aan in je browser, anders vindt die de pagina niet.")
+            OutlinedButton({
+                runCatching { open.openUri(RELEASES) }.onFailure { context.phone.notice.value = "Geen browser gevonden om GitHub te openen" }
+            }, Modifier.padding(top = 6.dp)) { Text("Bekijk versies op GitHub") }
+            Soft("corunner-gsm-….apk is voor deze gsm: downloaden en openen.", Modifier.padding(top = 6.dp))
+            Soft("corunner-horloge-….apk is voor je horloge: die zet je erop vanaf een computer, via draadloze foutopsporing.", Modifier.padding(top = 6.dp))
+            Soft("Werk ze samen bij, ze horen bij elkaar. De versie op je horloge staat daar onderaan bij Instellingen.", Modifier.padding(top = 6.dp))
             Title("Opslag")
             Soft("Kaarten op deze telefoon: ${used?.let { Fmt.size(it) } ?: "…"}")
             TextButton({
@@ -363,7 +375,7 @@ fun WatchScreen(alerts: () -> Unit, sync: () -> Unit) {
             }) { Text("Kaarten wissen") }
             Title("Bronnen")
             Soft("Kaart en paden: © OpenStreetMap-bijdragers (ODbL), tegels van OpenFreeMap en OpenMapTiles. Plekken: OpenStreetMap en Wikipedia (CC BY-SA). Foto's: Wikimedia Commons, maker en licentie via Over de foto. Hoogte: Terrain Tiles op AWS. Topokaarten: © NGI-IGN CartoWeb.be (CC BY-NC) en © OpenTopoMap (CC-BY-SA, gegevens OpenStreetMap en SRTM). Luchtfoto: © Digitaal Vlaanderen.")
-            Soft("Corunner ${BuildConfig.VERSION_NAME}. Je trainingen gaan van je horloge naar je gsm, en naar je eigen server als je die koppelt. Bekijk je de kaart of zoek je routes, dan zien deze diensten welk gebied je bekijkt.", Modifier.padding(top = 10.dp))
+            Soft("Je trainingen gaan van je horloge naar je gsm, en naar je eigen server als je die koppelt. Bekijk je de kaart of zoek je routes, dan zien deze diensten welk gebied je bekijkt.", Modifier.padding(top = 10.dp))
         }
     }
 }

@@ -118,6 +118,8 @@ fun MetronomeSetupScreen(settings: AppSettings, repo: SettingsRepository, onEdit
 @Composable
 fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (EditKey) -> Unit, onDemo: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val version = remember { context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty() }
     fun change(block: (AppSettings) -> AppSettings) {
         scope.launch { repo.update(block) }
     }
@@ -140,6 +142,7 @@ fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (Edi
         }
         header("Testen")
         item { WideButton("Demo-training", "Nep-run met route", onClick = onDemo) }
+        item { Text("Corunner $version", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
