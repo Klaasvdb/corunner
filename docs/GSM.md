@@ -7,7 +7,7 @@ Vijf tabs, in de stijl van Haaik.
 | **Schema** | Trainen naar een wedstrijd of voor je conditie; zie [SCHEMA.md](SCHEMA.md) |
 | **Kaart** | *Mooie lus*: kies vertrek (van thuis, eerst fietsen of een andere plek) en afstand (2 tot 32 km, per halve kilometer), krijg tot drie lussen. *Zelf tekenen*: tik punten aan, de weg ertussen volgt de paden. Highlights, vier achtergrondkaarten |
 | **Routes** | Bewaarde routes met kaart, hoogteprofiel en verwachte tijd; hernoemen, omkeren, delen als gpx, gpx openen |
-| **Trainingen** | Komen vanzelf van het horloge. Kilometers per week, en per training kaart, tempo, hartslagzones en kilometertijden |
+| **Trainingen** | Komen vanzelf van het horloge. Kilometers per week, je evolutie, en per training een kaart gekleurd naar tempo, loopstijl, verloop, hartslagzones en kilometertijden |
 | **Horloge** | Verbinding, wat er op je horloge staat, meldingen, synchroniseren, bijwerken, kaartopslag, bronvermelding |
 
 ## Routes voor lopers
@@ -18,6 +18,17 @@ De routezoeker is die van Haaik ([hoe die werkt](../haaik/docs/MOOIE-ROUTES.md))
 - **Onverhard** of **Verhard**: een van beide, of geen als het niet uitmaakt. Je keuze wordt onthouden.
 - De verwachte tijd komt uit je laatste tien trainingen van minstens 1,5 km; tot dan 6:30 per km. Een meter klimmen telt als acht meter vlak.
 
+## Evolutie
+
+**Trainingen**, **Bekijk je evolutie**: VO₂max, meter per hartslag, tempo (ook omgerekend naar vlak), hartslag, herstel, drift, belasting, cadans, paslengte, verschil links-rechts, schommeling, landing, armzwaai, grondcontact en op en neer. Wat nooit gemeten werd, staat er niet: op de OnePlus Watch 3 zijn dat grondcontact en op en neer.
+
+- Per meting: je laatste vier weken naast de vier ervoor (minstens twee trainingen in elk), en een grafiek over 3 maanden, een jaar of alles.
+- Trainingen onder tien minuten of een kilometer tellen niet mee. Intervallen enkel bij belasting, herstel en wat de bewegingssensoren meten.
+- VO₂max is hier altijd de schatting uit tempo en hartslag, zodat oude en nieuwe trainingen vergelijkbaar zijn.
+- De regels staan in `gedeeld/…/plan/Trends.kt`.
+
+**Tempo op de kaart**: licht is traag, donker is snel, verdeeld over jouw eigen bereik in die training. Trainingen van voor 0.6 hebben geen tijd per punt; die krijgen een kleur per kilometer.
+
 ## Meldingen
 
 Alles staat op een plek, bij **Horloge**, **Meldingen**: herinneringen op de gsm, en wat het horloge tijdens het lopen zegt (hartslag, stukken, tempo, afslagen, elke kilometer, stem). *Elke kilometer* staat standaard uit.
@@ -26,9 +37,10 @@ Alles staat op een plek, bij **Horloge**, **Meldingen**: herinneringen op de gsm
 
 Bij **Horloge**, **Corunner bijwerken** staat de versie van de gsm-app en een knop naar de [releases op GitHub](https://github.com/Klaasvdb/corunner/releases). De versie op het horloge staat daar onderaan bij *Instellingen*.
 
-- De repo is privé. De app kijkt dus niet zelf of er iets nieuws is; dat zie je in je browser, waar je bij GitHub aangemeld moet zijn.
+- De app kijkt niet zelf of er iets nieuws is; dat zie je in je browser.
 - `corunner-gsm-….apk`: op de gsm downloaden en openen. Android vraagt de eerste keer of je browser apps mag installeren.
-- `corunner-horloge-….apk`: vanaf een computer op het horloge zetten, via draadloze foutopsporing. Op de Unraid-server doet `tools/horloge.sh installeer` dat, met de nieuwste APK die daar gebouwd is.
+- Horloge, vanaf 0.6.0: **Instellingen**, onderaan **Zoek een nieuwe versie**. Het horloge downloadt en installeert zelf, zie [WERKING.md](WERKING.md#bijwerken-op-het-horloge-sinds-06).
+- Horloge, voor de eerste keer of van een oudere versie: `corunner-horloge-….apk` vanaf een computer, via draadloze foutopsporing. Op de Unraid-server doet `tools/horloge.sh installeer` dat, met de nieuwste APK die daar gebouwd is.
 - Werk beide samen bij.
 
 ## Trainingen van het horloge

@@ -134,7 +134,7 @@ private const val HOME_NAME = "Thuis"
 class DiscoverModel(app: Application) : AndroidViewModel(app) {
     private val phone = app.phone
     private val prefs = app.getSharedPreferences("ontdek", Context.MODE_PRIVATE)
-    val eye = MapEye(prefs.getFloat("lat", 50.8565f).toDouble(), prefs.getFloat("lon", 4.6957f).toDouble(), prefs.getFloat("zoom", 14f).toDouble())
+    val eye = MapEye(prefs.getFloat("lat", 50.88f).toDouble(), prefs.getFloat("lon", 4.70f).toDouble(), prefs.getFloat("zoom", 14f).toDouble())
 
     var draw by mutableStateOf(false)
         private set

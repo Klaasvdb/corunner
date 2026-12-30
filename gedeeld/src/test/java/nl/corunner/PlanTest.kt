@@ -344,7 +344,7 @@ class PlanTest {
         assertEquals(7, w.low)
         assertEquals(listOf("Kans op onweer tussen 18 en 19 uur. Loop dan niet buiten", "Hitte tussen 13 en 17 uur. Loop vroeg of laat, trager, en drink genoeg"), w.warnings)
         assertNull(Weather.read(o, monday.plusDays(1)))
-        assertTrue(Weather.url(50.8565, 4.6957).contains("latitude=50.9&longitude=4.7"))
+        assertTrue(Weather.url(50.8796, 4.7009).contains("latitude=50.9&longitude=4.7"))
     }
 
     @Test

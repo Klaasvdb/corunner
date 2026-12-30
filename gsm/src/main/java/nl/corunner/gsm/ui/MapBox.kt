@@ -46,6 +46,7 @@ import app.haaik.core.Highlight
 import app.haaik.core.Line
 import app.haaik.core.Mercator
 import nl.corunner.gsm.phone
+import nl.corunner.shared.PaceTrack
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -127,8 +128,8 @@ class MapEye(lat: Double, lon: Double, zoom: Double) {
     }
 }
 
-/** [strong]: de gekozen route, met pijlen in de looprichting. [walked]: wat je al gestapt hebt. */
-class Trail(val line: Line, val strong: Boolean = true, val walked: Boolean = false)
+/** [strong]: de gekozen route, met pijlen in de looprichting. [walked]: wat je al gestapt hebt. [pace] kleurt de lijn naar tempo. */
+class Trail(val line: Line, val strong: Boolean = true, val walked: Boolean = false, val pace: PaceTrack? = null)
 
 internal const val STYLE = "https://tiles.openfreemap.org/styles/liberty"
 
@@ -330,8 +331,9 @@ fun MapBox(
 
     fun source(id: String) = style?.getSourceAs<GeoJsonSource>(id)
     LaunchedEffect(style, trails) {
-        source("sporen")?.setGeoJson(FeatureCollection.fromFeatures(trails.filter { it.line.size > 1 }.map { t ->
-            Feature.fromGeometry(LineString.fromLngLats((0 until t.line.size).map { Point.fromLngLat(t.line.lon[it], t.line.lat[it]) })).apply { addStringProperty("soort", if (t.walked) "gestapt" else if (t.strong) "route" else "ander") }
+        source("sporen")?.setGeoJson(FeatureCollection.fromFeatures(trails.filter { it.line.size > 1 }.flatMap { t ->
+            fun part(kind: String, range: IntRange) = Feature.fromGeometry(LineString.fromLngLats(range.map { Point.fromLngLat(t.line.lon[it], t.line.lat[it]) })).apply { addStringProperty("soort", kind) }
+            listOf(part(if (t.walked) "gestapt" else if (t.strong) "route" else "ander", 0 until t.line.size)) + t.pace?.parts.orEmpty().map { (step, a, b) -> part("tempo$step", a..b) }
         }))
     }
     LaunchedEffect(style, places) {
@@ -450,6 +452,8 @@ private fun dress(s: Style, base: BaseMap, density: Float) {
     trail("spoor-licht", "ander", "#7A8FA8", 3.5f)
     trail("spoor-rand", "route", "#FFFFFF", 8f)
     trail("spoor", "route", "#C2186B", 5f)
+    // Over de gewone lijn heen: die blijft zichtbaar als rand.
+    PACE_COLORS.forEachIndexed { i, c -> trail("tempo$i", "tempo$i", c, 5.5f) }
     trail("gestapt-rand", "gestapt", "#FFFFFF", 7f)
     trail("gestapt", "gestapt", "#E8730C", 4.5f)
     s.addImage("pijl", arrow(density))

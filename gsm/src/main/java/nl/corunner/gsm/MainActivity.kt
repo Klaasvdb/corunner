@@ -36,6 +36,9 @@ import nl.corunner.gsm.ui.DiscoverScreen
 import nl.corunner.gsm.ui.SyncScreen
 import nl.corunner.gsm.ui.Glyph
 import nl.corunner.gsm.ui.CorunnerTheme
+import nl.corunner.gsm.ui.EvolutionScreen
+import nl.corunner.gsm.ui.TrendScreen
+import nl.corunner.plan.Trend
 import nl.corunner.gsm.ui.PlanScreen
 import nl.corunner.gsm.ui.PlanSettingsScreen
 import nl.corunner.gsm.ui.PlanSetupScreen
@@ -134,7 +137,7 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
             val path = at?.destination?.route.orEmpty()
             NavigationBar {
                 TABS.forEach { t ->
-                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && path.startsWith("training/") || t.path == "horloge" && path.startsWith("horloge/") ||
+                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && (path.startsWith("training/") || path.startsWith("evolutie")) || t.path == "horloge" && path.startsWith("horloge/") ||
                         t.path == "schema" && (path.startsWith("sessie/") || path.startsWith("schema/"))
                     NavigationBarItem(on, {
                         // De kaart ligt altijd onderaan.
@@ -158,7 +161,9 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
             }
             composable("routes") { RoutesScreen { nav.navigate("route/$it") } }
             composable("route/{id}") { e -> RouteScreen(e.arguments?.getString("id").orEmpty()) { nav.popBackStack() } }
-            composable("trainingen") { TrainingsScreen { nav.navigate("training/$it") } }
+            composable("evolutie") { EvolutionScreen({ nav.popBackStack() }) { nav.navigate("evolutie/${it.name}") } }
+            composable("evolutie/{wat}") { e -> TrendScreen(Trend.valueOf(e.arguments?.getString("wat") ?: Trend.VO2.name), { nav.popBackStack() }) { nav.navigate("training/$it") } }
+            composable("trainingen") { TrainingsScreen({ nav.navigate("evolutie") }) { nav.navigate("training/$it") } }
             composable("training/{id}") { e -> TrainingScreen(e.arguments?.getString("id")?.toLongOrNull() ?: 0) { nav.popBackStack() } }
             composable("horloge") { WatchScreen({ nav.navigate("horloge/meldingen") }) { nav.navigate("horloge/sync") } }
             composable("horloge/meldingen") { AlertsScreen { nav.popBackStack() } }

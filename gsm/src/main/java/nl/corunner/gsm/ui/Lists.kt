@@ -8,6 +8,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -25,6 +27,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -44,6 +47,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -74,10 +78,15 @@ import nl.corunner.gsm.Sync
 import nl.corunner.gsm.R
 import nl.corunner.gsm.importGpx
 import nl.corunner.gsm.phone
+import nl.corunner.plan.Effort
+import nl.corunner.plan.Vo2
 import nl.corunner.shared.Format
 import nl.corunner.shared.HeartRateZones
+import nl.corunner.shared.Measure
+import nl.corunner.shared.PaceTrack
 import nl.corunner.shared.RunPace
 import nl.corunner.shared.RunStats
+import nl.corunner.shared.Track
 import nl.corunner.shared.WorkoutSummary
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -194,11 +203,11 @@ private fun Sure(title: String, text: String, close: () -> Unit, yes: () -> Unit
 }, dismissButton = { TextButton(close) { Text("Toch niet") } }, title = { Text(title) }, text = { Text(text) })
 
 @Composable
-private fun TrackMap(line: Line, places: List<Highlight> = emptyList()) {
+private fun TrackMap(line: Line, places: List<Highlight> = emptyList(), pace: PaceTrack? = null) {
     val eye = remember { MapEye(line.bounds.centerLat, line.bounds.centerLon, 12.0) }
     LaunchedEffect(line.length) { eye.fit(line) }
     Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(20.dp))) {
-        MapBox(eye, Modifier.fillMaxSize(), listOf(Trail(line)), places, line.takeIf { it.size > 0 }?.let { listOf(it.lat[0] to it.lon[0]) }.orEmpty())
+        MapBox(eye, Modifier.fillMaxSize(), remember(line, pace) { listOf(Trail(line, pace = pace)) }, places, line.takeIf { it.size > 0 }?.let { listOf(it.lat[0] to it.lon[0]) }.orEmpty())
     }
 }
 
@@ -209,7 +218,7 @@ private val WorkoutSummary.title get() = if (intervals) "Intervaltraining" else 
 private fun perKm(secPerKm: Double?) = Format.pace(secPerKm).let { if (it.startsWith("-")) "–" else "$it /km" }
 
 @Composable
-fun TrainingsScreen(open: (Long) -> Unit) {
+fun TrainingsScreen(evolution: () -> Unit, open: (Long) -> Unit) {
     val context = LocalContext.current
     val trainings by context.phone.trainings.trainings.collectAsState()
     LaunchedEffect(Unit) {
@@ -232,6 +241,7 @@ fun TrainingsScreen(open: (Long) -> Unit) {
                     "${s.total.count}" to "trainingen", Fmt.hours(s.total.activeMs) to "gelopen", (s.longest?.let { Fmt.dist(it.distanceM) } ?: "–") to "langste",
                     modifier = Modifier.padding(top = 14.dp, bottom = 6.dp),
                 )
+                FilledTonalButton(evolution, Modifier.fillMaxWidth().padding(vertical = 6.dp)) { Text("Bekijk je evolutie") }
             }
             items(list, { it.startEpochMs }) { w ->
                 Entry("${Fmt.dist(w.distanceM)} · ${Format.duration(w.activeMs)}", "${Fmt.date(w.startEpochMs)} · ${w.title.lowercase()} · ${perKm(w.avgPaceSecPerKm)}") { open(w.startEpochMs) }
@@ -260,12 +270,20 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
                 Text("Goed gedaan!", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 Text("${((w.activeMs + 30_000) / 60_000)} min", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
             }
-            bare?.let { TrackMap(it.line) }
+            val pace = remember(w) { PaceTrack.of(w) }
+            bare?.let { TrackMap(it.line, pace = pace) }
+            if (bare != null && pace != null) {
+                PaceLegend(pace, Modifier.padding(top = 8.dp))
+                if (pace.rough) Soft("Per kilometer: van deze training is het tempo per punt niet bewaard.", Modifier.padding(top = 2.dp))
+            }
             Column(Modifier.padding(vertical = 14.dp), Arrangement.spacedBy(12.dp)) {
                 Figures(Fmt.dist(w.distanceM) to "afstand", Format.duration(w.activeMs) to "tijd", Format.pace(w.avgPaceSecPerKm) to "min per km")
-                Figures((w.avgHr?.toString() ?: "–") to "gem. hartslag", (w.maxHr?.toString() ?: "–") to "max. hartslag", (w.avgCadence?.takeIf { it > 0 }?.toString() ?: "–") to "stappen/min")
+                Figures((w.avgHr?.toString() ?: "–") to "gem. hartslag", (w.maxHr?.toString() ?: "–") to "max. hartslag", (w.cadence?.toString() ?: "–") to "stappen/min")
                 Figures(Fmt.count(w.steps) to "stappen", "${w.calories.roundToInt()}" to "kcal", "${w.elevationGainM.roundToInt()} m" to "stijging")
             }
+            Strain(w)
+            Style(w)
+            w.track?.let { Course(it) }
             high?.line?.takeIf { it.hasElevation }?.let {
                 Title("Hoogte")
                 Heights(it)
@@ -294,6 +312,83 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
     }
 }
 
+/** Drie per rij, ook als de laatste niet vol is. */
+@Composable
+private fun Rows(f: List<Pair<String, String>>) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    f.chunked(3).forEach { row -> Row(Modifier.fillMaxWidth()) { Figures(*row.toTypedArray(), modifier = Modifier.weight(row.size.toFloat())); if (row.size < 3) Box(Modifier.weight(3f - row.size)) } }
+}
+
+/** Hoe zwaar het was en hoe je hart het deed. */
+@Composable
+private fun Strain(w: WorkoutSummary) {
+    val plan by LocalContext.current.phone.plans.data.collectAsState()
+    val vo2 = w.vo2 ?: Vo2.of(w, plan?.plan?.setup?.maxHr ?: 190)
+    val f = remember(w, vo2) {
+        listOfNotNull(
+            vo2?.let { Format.one(it, 0) to if (w.vo2 != null) "VO₂max" else "VO₂ geschat" },
+            Effort.flatPace(w)?.let { Format.pace(it) to "tempo op vlak" },
+            Effort.load(w)?.let { "$it" to "belasting" },
+            w.recovery?.let { "−$it bpm" to "na 1 minuut" },
+            Effort.drift(w)?.let { "${Format.one(it)}%" to "hartslagdrift" },
+            w.descentM?.let { "${it.roundToInt()} m" to "daling" },
+        )
+    }
+    if (f.isEmpty()) return
+    Title("Inspanning")
+    Rows(f)
+}
+
+/** Hoe je liep. Wat het horloge niet mat, staat er niet. */
+@Composable
+private fun Style(w: WorkoutSummary) {
+    val f = listOfNotNull(
+        w.stepLengthM?.let { "${Format.one(it * 100, 0)} cm" to "per stap" },
+        w.imbalance?.let { "${Format.one(it)}%" to "verschil l/r" },
+        w.rhythm?.let { "${Format.one(it)}%" to "schommeling" },
+        w.landingG?.let { "${Format.one(it, 2)} g" to "landing" },
+        w.armDeg?.let { "${Format.one(it, 0)}°" to "armzwaai" },
+        w.contactMs?.let { "${Format.one(it, 0)} ms" to "grondcontact" },
+        w.bounceCm?.let { "${Format.one(it)} cm" to "op en neer" },
+    )
+    if (f.isEmpty()) return
+    Title("Loopstijl")
+    Rows(f)
+    if (w.imbalance != null) Soft("Het verschil l/r is hoe ongelijk je twee passen in tijd zijn, gemeten aan je pols. Vergelijk het enkel met je eigen trainingen.", Modifier.padding(top = 8.dp))
+}
+
+private class Shown(val label: String, val unit: String, val measure: Measure, val minSpan: Double, val digits: Int = 0)
+
+private val SHOWN = listOf(
+    Shown("Tempo", "per km", Measure.SPEED, 60.0), Shown("Hartslag", "bpm", Measure.HEART, 20.0), Shown("Cadans", "stappen/min", Measure.CADENCE, 20.0),
+    Shown("Verschil l/r", "%", Measure.BALANCE, 3.0, 1), Shown("Landing", "g", Measure.LANDING, 0.4, 2), Shown("Armzwaai", "graden", Measure.ARM, 20.0), Shown("Grondcontact", "ms", Measure.CONTACT, 40.0), Shown("Op en neer", "cm", Measure.BOUNCE, 3.0, 1),
+)
+
+/** Het verloop van een meting tijdens de training. Telkens een grafiek: twee schalen door elkaar leest niemand juist. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Course(t: Track) {
+    val have = remember(t) { SHOWN.filter { s -> t[s.measure].orEmpty().count { it != null } > 2 } }
+    var at by rememberSaveable { mutableStateOf(0) }
+    val s = have.getOrNull(at) ?: have.firstOrNull() ?: return
+    val pace = s.measure == Measure.SPEED
+    val total = (t.series.values.maxOf { it.size } - 1).coerceAtLeast(1)
+    val line = remember(t, s) {
+        val v = t[s.measure].orEmpty()
+        v.indices.map { i ->
+            // Tempo is grillig: over een halve minuut gemiddeld.
+            val x = if (!pace) v[i] else if (v[i] == null) null else (i - 1..i + 1).mapNotNull(v::getOrNull).average()
+            Dot(i.toFloat() / total, if (pace) x?.takeIf { it > 0.8 }?.let { 1000 / it } else x)
+        }
+    }
+    var chosen by remember(t, s) { mutableStateOf<Int?>(null) }
+    fun show(v: Double) = if (pace) Format.pace(v) else Format.one(v, s.digits)
+    Title("Verloop")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) { have.forEachIndexed { i, o -> FilterChip(o == s, { at = i }, { Text(o.label) }) } }
+    val pick = chosen?.let(line::getOrNull)
+    Soft(pick?.value?.let { "${show(it)} ${s.unit} na ${Format.duration(chosen!! * t.stepSec * 1000L)}" } ?: "In ${s.unit}. Tik op de grafiek om af te lezen.", Modifier.padding(vertical = 6.dp))
+    Plot(line, "${s.label} tijdens de training", ::show, flip = pace, minSpan = s.minSpan, ends = "0:00" to Format.duration(total * t.stepSec * 1000L), chosen = chosen, choose = { chosen = it })
+}
+
 private val ZONE_COLORS = listOf(Color(0xFF7A8FA8), Color(0xFF2F7DD1), Color(0xFF2E8B57), Color(0xFFE08A00), Color(0xFFD32F2F))
 
 /** Tijd in elke zone, met naam en getal: de kleur alleen hoeft niets te vertellen. */
@@ -313,7 +408,6 @@ private fun Zones(ms: List<Long>) = Column(verticalArrangement = Arrangement.spa
 
 // --- Horloge --------------------------------------------------------------------------------------------------------
 
-/** De repo is privé: de app kan zelf niet kijken of er iets nieuws is, de browser waarin je aangemeld bent wel. */
 private const val RELEASES = "https://github.com/Klaasvdb/corunner/releases"
 
 private class Watch(val name: String?, val ready: Boolean)
@@ -358,13 +452,13 @@ fun WatchScreen(alerts: () -> Unit, sync: () -> Unit) {
             Soft(if (s?.key == null) "Bewaar je schema, trainingen en routes ook op je eigen server." else s.problem ?: if (s.okAt > 0) "Laatst gelukt: ${Fmt.date(s.okAt)}, ${Fmt.time(s.okAt)}" else "Gekoppeld")
             OutlinedButton(sync, Modifier.padding(top = 6.dp)) { Text(if (s?.key == null) "Koppel met je server" else "Bekijk") }
             Title("Corunner bijwerken")
-            Soft("Deze app is versie ${BuildConfig.VERSION_NAME}. Of er een nieuwere is, zie je op GitHub. Meld je daar aan in je browser, anders vindt die de pagina niet.")
+            Soft("Deze app is versie ${BuildConfig.VERSION_NAME}. Of er een nieuwere is, zie je op GitHub.")
             OutlinedButton({
                 runCatching { open.openUri(RELEASES) }.onFailure { context.phone.notice.value = "Geen browser gevonden om GitHub te openen" }
             }, Modifier.padding(top = 6.dp)) { Text("Bekijk versies op GitHub") }
             Soft("corunner-gsm-….apk is voor deze gsm: downloaden en openen.", Modifier.padding(top = 6.dp))
-            Soft("corunner-horloge-….apk is voor je horloge: die zet je erop vanaf een computer, via draadloze foutopsporing.", Modifier.padding(top = 6.dp))
-            Soft("Werk ze samen bij, ze horen bij elkaar. De versie op je horloge staat daar onderaan bij Instellingen.", Modifier.padding(top = 6.dp))
+            Soft("Je horloge werk je op het horloge zelf bij: Instellingen, helemaal onderaan.", Modifier.padding(top = 6.dp))
+            Soft("Werk ze samen bij, ze horen bij elkaar.", Modifier.padding(top = 6.dp))
             Title("Opslag")
             Soft("Kaarten op deze telefoon: ${used?.let { Fmt.size(it) } ?: "…"}")
             TextButton({

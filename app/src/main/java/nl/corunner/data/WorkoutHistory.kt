@@ -20,7 +20,12 @@ class WorkoutHistory(context: Context) {
 
     suspend fun add(summary: WorkoutSummary) = change { (listOf(summary) + it).take(MAX_ENTRIES) }
 
-    suspend fun replace(summary: WorkoutSummary) = change { list -> list.map { if (it.startEpochMs == summary.startEpochMs) summary else it } }
+    /** In een keer lezen en schrijven: je oordeel en je hartslagherstel mogen elkaar niet overschrijven. */
+    suspend fun edit(startEpochMs: Long, block: (WorkoutSummary) -> WorkoutSummary): WorkoutSummary? {
+        var new: WorkoutSummary? = null
+        change { list -> list.map { w -> if (w.startEpochMs == startEpochMs) block(w).also { new = it } else w } }
+        return new
+    }
 
     suspend fun delete(startEpochMs: Long) = change { list -> list.filter { it.startEpochMs != startEpochMs } }
 

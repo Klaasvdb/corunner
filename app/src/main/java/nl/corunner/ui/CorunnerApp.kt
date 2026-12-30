@@ -90,7 +90,7 @@ fun CorunnerApp(isAmbient: Boolean, start: MutableState<Boolean>) {
                 }
                 composable(Routes.SUMMARY) {
                     val state by WorkoutSession.state.collectAsStateWithLifecycle()
-                    state.summary?.let { SummaryScreen(it, state.error, history) }
+                    state.summary?.let { SummaryScreen(it, state.error, history, settings.maxHr, state.recoveryUntilMs) }
                 }
                 composable(Routes.INTERVALS) {
                     val begin = rememberStart(settings) { nav.navigate(Routes.PREPARE) }
@@ -113,7 +113,7 @@ fun CorunnerApp(isAmbient: Boolean, start: MutableState<Boolean>) {
                 composable(Routes.HISTORY) { HistoryScreen(history) { nav.navigate(Routes.historyDetail(it)) } }
                 composable(Routes.HISTORY_DETAIL) { entry ->
                     val at = entry.arguments?.getString("start")?.toLongOrNull() ?: 0
-                    HistoryDetailScreen(history, at) { nav.popBackStack() }
+                    HistoryDetailScreen(history, at, settings.maxHr) { nav.popBackStack() }
                 }
             }
         }

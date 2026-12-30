@@ -73,6 +73,8 @@ docker run --rm -i --network "${NETWERK:-host}" -e ANDROID_ADB_SERVER_PORT=5039 
           a install -r "$apk"
         fi
       else a install "$apk"; fi
+      # Voor de knop "Zoek een nieuwe versie" op het horloge; niet elk horloge heeft daar zelf een scherm voor.
+      a shell appops set $PKG REQUEST_INSTALL_PACKAGES allow || echo "De updateknop zal op het horloge zelf nog toestemming vragen."
       echo "Nu op het horloge: $(versie)" ;;
     *) fout "Onbekend: $cmd" ;;
   esac' horloge "$@"

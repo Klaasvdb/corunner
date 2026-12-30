@@ -9,10 +9,10 @@ gedecompileerd en in de emulator doorlopen. Schermafdrukken van het origineel st
 - **Tegel** *Vandaag lopen*: hetzelfde naast je wijzerplaat. *Start* zoekt meteen gps en hartslag.
 - **Lussen:** wat je gsm stuurde, met kaart. Tik of draai aan de kroon voor de volgende.
 - **Voorbereiden:** zoekt gps en hartslag. *Start* begint, terugvegen annuleert.
-- **Training**, pagina's naast elkaar (je begint op de tweede): bediening, hoofdscherm, kaart (als je een lus volgt), hartslag, cijfers, muziek.
+- **Training**, pagina's naast elkaar (je begint op de tweede): bediening, hoofdscherm, kaart (als je een lus volgt, met je tempo), hartslag, cijfers, loopstijl, muziek.
   De roze ring toont hoever je bent in je loop of in dit stuk.
 - **Ruststand (ambient):** zwart scherm met fase, uren:minuten, afstand en hartslag.
-- **Einde:** cijfers, *Hoe voelde het?*, pijn, splits, zones en de route die op de kaart wordt afgespeeld (tik = schermvullend).
+- **Einde:** cijfers, *Hoe voelde het?*, pijn, loopstijl, splits, zones en de route die op de kaart wordt afgespeeld, gekleurd naar je tempo (licht = snel; tik = schermvullend).
 
 De regenboog is enkel een korte glans over de hoofdknop en het eindscherm. Hij toont nooit iets wat je moet weten.
 
@@ -46,6 +46,52 @@ Aan en uit zetten doe je op de gsm.
 | Bewaren | trainingen langer dan 30 s, de laatste 100; eerst volledig naar de opslag, zodat een lege batterij niets beschadigt |
 
 De metingen (afstand, stappen, hartslag, gps, kcal) komen rechtstreeks van Health Services op het horloge.
+
+### Loopstijl (sinds 0.6)
+
+| Cijfer | Waar het vandaan komt |
+|---|---|
+| Cadans | getelde stappen gedeeld door de tijd. Het gemiddelde van Health Services klopte op de OnePlus Watch 3 niet: 39 bij een loop met 149 stappen per minuut. Oude trainingen worden bij het tonen vanzelf verbeterd |
+| Paslengte | afstand gedeeld door stappen |
+| Grondcontact, op en neer, VO₂max van het horloge | Health Services, als het horloge ze aan andere apps geeft. De OnePlus Watch 3 doet dat niet (nagekeken op 2026-12-29); ze staan dus nergens, en verschijnen vanzelf als een update dat verandert |
+| VO₂max (schatting) | uit tempo en hartslag, zoals bij het niveau in het schema; vanaf tien minuten, niet bij intervallen |
+| Verschil l/r | eigen meting met de bewegingssensor, zie hieronder |
+| Schommeling | versnellingssensor: hoeveel de tijd tussen je stappen wisselt |
+| Landing | versnellingssensor: hoe hard de landing tot in je pols trilt, in g |
+| Armzwaai | gyroscoop: hoe snel je pols draait en hoe lang een zwaai duurt, in graden |
+| Stijging, daling | luchtdruksensor, vanaf 1,5 m verschil; zonder die sensor de stijging van Health Services |
+| Tempo op vlak | snelheid en helling, met de energiekost van Minetti (2002) |
+| Hartslagherstel | hoeveel slagen je hartslag zakt in de minuut na een loop van minstens vijf minuten; blijf even staan |
+| Hartslagdrift | hoeveel minder ver je komt per hartslag in de tweede helft; vanaf twintig minuten |
+| Belasting | minuten per hartslagzone maal het nummer van de zone (Edwards) |
+
+Landing, armzwaai, schommeling en verschil l/r hangen af van hoe je je horloge draagt. Ze zijn enkel met nagebootste bewegingen getest.
+
+**Sensoren die we niet gebruiken**, en waarom:
+
+| Sensor | Waarom niet |
+|---|---|
+| Zuurstof (SpO2), ECG | werken enkel als je stilzit; ECG vraagt ook een vinger op de knop |
+| Ruwe polssignaal (PPG) | tijdens het lopen verstoord door beweging. In rust zou er hartslagvariatie uit te halen zijn; nog niet geprobeerd |
+| Kompas, licht, aanraking | zeggen niets over je loop wat gps en hartslag niet al zeggen |
+
+**Verschil links-rechts** (`StepBalance`): elke landing geeft een schokje tot in je pols. We vergelijken de tijd tussen de even en de oneven schokjes. 0% is even lange passen.
+
+- Het zegt niet welke kant het is, en het is iets anders dan de balans in de app van OnePlus: die krijgen andere apps niet via Health Services.
+- Getest met nagebootste bewegingen (ongeveer een procentpunt juist, ook bij veel armzwaai), nog niet naast een echte meting gelegd. Vergelijk dus enkel met jezelf.
+- Wandelen telt niet mee. De bewegingssensor staat enkel aan tijdens het lopen.
+
+Per tien seconden bewaart het horloge ook het **verloop** van elke meting, en bij elk gps-punt de tijd. Weigert het horloge een extra meting, dan start de training zonder. `logboek` toont welke extra metingen het horloge aanbiedt.
+
+### Bijwerken op het horloge (sinds 0.6)
+
+**Instellingen**, onderaan **Zoek een nieuwe versie** (`Updater.kt`). Het horloge kijkt enkel als je erop tikt.
+
+- De versies staan bij de [releases](https://github.com/Klaasvdb/corunner/releases) van deze repo. Het horloge leest er `versie.json` en haalt daarna de APK.
+- `tools/uitgeven.sh` kijkt de nieuwste APK's na; met `--publiceer` maakt het de release.
+- Voor het installeren kijkt de app grootte, controlesom, versie en sleutel na. Android weigert een andere sleutel sowieso. Trainingen en instellingen blijven staan.
+- Tijdens een training installeert ze niet: dat zou je training afbreken.
+- Het horloge moet Corunner toestaan apps te installeren. `tools/horloge.sh installeer` zet dat aan; anders vraagt de knop het.
 
 ### Bewaking van de metingen (sinds 0.2.1)
 

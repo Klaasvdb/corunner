@@ -81,10 +81,9 @@ data class Level(val weekKm: Double, val longestKm: Double, val vdot: Double, va
                 if (sec < 600) continue
                 // Zo hard liep je minstens; wie rustig liep, kan meer. Daarom telt ook de hartslag.
                 if (age(r) <= 42) best = maxOf(best, Vdot.of(r.distanceM, sec))
-                val part = r.avgHr?.takeIf { !r.intervals }?.let { (it * 100.0 / maxHr - 37) / 64 } ?: continue
-                if (part !in 0.4..1.05) continue
+                val vo2 = Vo2.of(r, maxHr) ?: continue
                 val w = 0.5.pow(age(r) / 21.0) * (sec / 1800).coerceAtMost(1.5)
-                sum += w * (Vdot.cost(r.distanceM / (sec / 60)) / part.coerceAtMost(1.0))
+                sum += w * vo2
                 weight += w
             }
             val base = if (weight > 0) maxOf(sum / weight, best) else if (best > 0) best * 1.1 else 27 + weekKm * 0.3

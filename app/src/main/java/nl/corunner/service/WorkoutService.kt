@@ -19,9 +19,11 @@ import androidx.health.services.client.ExerciseClient
 import androidx.health.services.client.ExerciseUpdateCallback
 import androidx.health.services.client.HealthServices
 import androidx.health.services.client.data.Availability
+import androidx.health.services.client.data.DataPointContainer
 import androidx.health.services.client.data.DataType
 import androidx.health.services.client.data.BatchingMode
 import androidx.health.services.client.data.DataTypeAvailability
+import androidx.health.services.client.data.DeltaDataType
 import androidx.health.services.client.data.ExerciseConfig
 import androidx.health.services.client.data.ExerciseEndReason
 import androidx.health.services.client.data.ExerciseLapSummary
@@ -31,6 +33,7 @@ import androidx.health.services.client.data.ExerciseType
 import androidx.health.services.client.data.ExerciseUpdate
 import androidx.health.services.client.data.LocationAccuracy
 import androidx.health.services.client.data.LocationAvailability
+import androidx.health.services.client.data.SampleDataPoint
 import androidx.health.services.client.data.WarmUpConfig
 import androidx.lifecycle.LifecycleService
 import androidx.lifecycle.lifecycleScope
@@ -57,11 +60,13 @@ import nl.corunner.link.RunLink
 import nl.corunner.shared.Format
 import nl.corunner.shared.HeartRateZones
 import nl.corunner.shared.IntervalPlan
+import nl.corunner.shared.Measure
 import nl.corunner.shared.PhasePosition
 import nl.corunner.shared.PhaseType
 import nl.corunner.shared.RouteGeometry
 import nl.corunner.shared.SensorWatch
 import nl.corunner.shared.Split
+import nl.corunner.shared.StepRate
 import nl.corunner.corunner
 import nl.corunner.data.PlanCopy
 import nl.corunner.plan.Alerts
@@ -74,15 +79,19 @@ import nl.corunner.tile.TodayTile
 import nl.corunner.workout.Alert
 import nl.corunner.workout.AlertKind
 import nl.corunner.shared.Totals
+import nl.corunner.shared.TrackLog
 import nl.corunner.shared.WorkoutSummary
 import nl.corunner.workout.GpsStatus
 import nl.corunner.workout.Haptics
 import nl.corunner.workout.Lap
 import nl.corunner.workout.Metronome
+import nl.corunner.workout.RunSensors
 import nl.corunner.workout.SessionStatus
 import nl.corunner.workout.Voice
 import nl.corunner.workout.WorkoutSession
 import nl.corunner.workout.WorkoutState
+import java.time.Duration
+import kotlin.math.round
 import kotlin.math.roundToInt
 
 /**
@@ -97,6 +106,7 @@ class WorkoutService : LifecycleService() {
     private lateinit var voice: Voice
     private lateinit var metronome: Metronome
     private lateinit var log: EventLog
+    private lateinit var sensors: RunSensors
 
     private var settings = AppSettings()
     private var plan: IntervalPlan? = null
@@ -106,6 +116,7 @@ class WorkoutService : LifecycleService() {
     private var supportedTypes: Set<DataType<*, *>> = emptySet()
     private var supportsAutoPause = false
     private var batching: Set<BatchingMode> = emptySet()
+    private var extras = true
 
     private var prepareJob: Job? = null
     private var tickerJob: Job? = null
@@ -140,6 +151,18 @@ class WorkoutService : LifecycleService() {
     private val zoneMs = LongArray(5)
     private val route = mutableListOf<DoubleArray>()
 
+    // Het verloop. [startBootMs] is de start op de klok die ook in de metingen staat.
+    private val track = TrackLog()
+    private val stepRate = StepRate()
+    private var startBootMs = 0L
+    private var lastBalanceMs = 0L
+    private var lastFormMs = 0L
+    private var lastHrMs = 0L
+
+    /** Hoogte boven zee bij de start; de luchtdruk geeft enkel het verschil daarmee. */
+    private var baseHeight: Double? = null
+    private var vo2: Double? = null
+
     // De gekozen lus, en wat er al gemeld is.
     private var alerts = Alerts()
     private var follower: RouteFollower? = null
@@ -160,11 +183,13 @@ class WorkoutService : LifecycleService() {
         voice = Voice(this)
         metronome = Metronome(this, haptics)
         log = EventLog(this)
+        sensors = RunSensors(this)
     }
 
     override fun onDestroy() {
         tickerJob?.cancel()
         metronome.release()
+        sensors.stop()
         voice.release()
         releaseWakeLock()
         super.onDestroy()
@@ -218,6 +243,7 @@ class WorkoutService : LifecycleService() {
         part = Totals()
         bridgeFrom = null
         ended = false
+        extras = true
         planned = null
         reached = false
         warmHrMs = 0
@@ -235,6 +261,15 @@ class WorkoutService : LifecycleService() {
         splits.clear()
         zoneMs.fill(0)
         route.clear()
+        track.clear()
+        stepRate.clear()
+        sensors.reset()
+        lastFormMs = 0
+        baseHeight = null
+        lastHrMs = 0
+        startBootMs = 0
+        lastBalanceMs = 0
+        vo2 = null
         follower = null
         lastCueAt = -1.0
         wasOff = false
@@ -293,8 +328,8 @@ class WorkoutService : LifecycleService() {
         }
     }
 
-    private fun exerciseConfig(): ExerciseConfig {
-        val types = WORKOUT_TYPES.filter {
+    private fun exerciseConfig(extra: Boolean = true): ExerciseConfig {
+        val types = (if (extra) WORKOUT_TYPES + FORM_TYPES else WORKOUT_TYPES).filter {
             it in supportedTypes &&
                 (it !in HEART_RATE_TYPES || hasHeartRate()) &&
                 (it != DataType.LOCATION || hasLocation())
@@ -309,8 +344,15 @@ class WorkoutService : LifecycleService() {
     }
 
     private suspend fun start() {
+        // Voor het starten zelf: de eerste metingen kunnen binnen zijn voor de start bevestigd is.
+        startBootMs = SystemClock.elapsedRealtime()
         try {
-            client.startExerciseAsync(exerciseConfig()).await()
+            // Wil het horloge een van de extra metingen toch niet geven, dan mag dat je training niet kosten.
+            if (!quietly { client.startExerciseAsync(exerciseConfig()).await() }) {
+                log.add("Opnieuw zonder extra metingen")
+                extras = false
+                client.startExerciseAsync(exerciseConfig(false)).await()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -320,8 +362,11 @@ class WorkoutService : LifecycleService() {
             return
         }
         log.add("Start, versie ${packageManager.getPackageInfo(packageName, 0).versionName}, pakketten $batching")
+        log.add("Sensoren: ${sensors.names()}")
+        log.add("Extra metingen: ${FORM_TYPES.filter { it in supportedTypes }.joinToString { it.name }.ifEmpty { "geen" }}; eigen aan dit horloge: ${supportedTypes.filter { it.name.startsWith("health_services.device_private") }.joinToString { it.name }.ifEmpty { "geen" }}")
         watch.start(SystemClock.elapsedRealtime())
         startEpochMs = System.currentTimeMillis()
+        lastBalanceMs = SystemClock.elapsedRealtime()
         WorkoutSession.update { it.copy(error = null) }
         acquireWakeLock()
         tickerJob?.cancel()
@@ -369,6 +414,7 @@ class WorkoutService : LifecycleService() {
         tickerJob?.cancel()
         rescueJob?.cancel()
         metronome.stop()
+        sensors.stop()
         val s = state
         val summary = WorkoutSummary(
             startEpochMs = startEpochMs,
@@ -378,13 +424,22 @@ class WorkoutService : LifecycleService() {
             calories = s.calories,
             avgHr = s.avgHr,
             maxHr = s.maxHrSeen,
-            avgCadence = s.avgCadence,
+            avgCadence = WorkoutSummary.perMinute(s.steps, s.activeMs()),
             steps = s.steps,
-            elevationGainM = s.elevationGainM,
+            elevationGainM = if (sensors.air.height != null) round(sensors.air.up) else s.elevationGainM,
             splits = splits.toList(),
             zoneMs = zoneMs.toList(),
             route = route.toList(),
             sessionId = planned?.takeIf { it.counts(s.activeMs(), s.distanceM) }?.id,
+            contactMs = track.mean(Measure.CONTACT)?.let { round(it) },
+            bounceCm = track.mean(Measure.BOUNCE)?.let { round(it * 10) / 10 },
+            imbalance = sensors.steps.percent()?.let { round(it * 10) / 10 },
+            armDeg = sensors.arm.degrees()?.let { round(it) },
+            landingG = sensors.steps.landing()?.let { round(it * 100) / 100 },
+            rhythm = sensors.steps.rhythm()?.let { round(it * 10) / 10 },
+            descentM = sensors.air.height?.let { round(sensors.air.down) },
+            vo2 = vo2?.let { round(it * 10) / 10 },
+            track = track.build(),
         )
         WorkoutSession.update { it.copy(status = SessionStatus.ENDED, summary = summary, error = reason, alert = null) }
         PlanCopy.pick.value = null
@@ -393,6 +448,9 @@ class WorkoutService : LifecycleService() {
         if (summary.activeMs > 0) {
             voice.say("Training klaar. ${Format.km(s.distanceM)} kilometer in ${Format.spokenDuration(summary.activeMs)}")
         }
+        val endedAt = SystemClock.elapsedRealtime()
+        // Een oude waarde zou je herstel vervalsen.
+        val endHr = s.heartRate?.takeIf { endedAt - lastHrMs < 15_000 }
         lifecycleScope.launch {
             if (summary.activeMs > MIN_SAVED_MS) {
                 try {
@@ -407,8 +465,30 @@ class WorkoutService : LifecycleService() {
             }
             if (mine == session) withTimeoutOrNull(END_TIMEOUT_MS) { quietly { client.clearUpdateCallbackAsync(callback).await() } }
             delay(6000) // de stem laten uitspreken
+            if (summary.activeMs >= RECOVERY_FROM_MS && mine == session) quietly { recovery(summary, endedAt, endHr, mine) }
             shutdown(mine)
         }
+    }
+
+    /** Volgt je hartslag tot een minuut na de loop. Begin je intussen aan een nieuwe training, dan laten we het zo. */
+    private suspend fun recovery(done: WorkoutSummary, endedAt: Long, from: Int?, mine: Int) {
+        if (from == null || !hasHeartRate()) return
+        val end = endedAt + 60_000
+        val last = ArrayList<Int>()
+        WorkoutSession.update { it.copy(recoveryUntilMs = System.currentTimeMillis() + end - SystemClock.elapsedRealtime()) }
+        // De laatste tien seconden gemiddeld; een losse slag zegt te weinig.
+        withTimeoutOrNull(end - SystemClock.elapsedRealtime()) {
+            sensors.heartRate().collect { if (SystemClock.elapsedRealtime() > end - 10_000) last.add(it) }
+        }
+        if (mine != session) return
+        val drop = if (last.isEmpty()) null else (from - last.average()).roundToInt()
+        log.add("Herstel: $drop slagen uit ${last.size} metingen")
+        WorkoutSession.update { it.copy(recoveryUntilMs = 0) }
+        // Zakt je hartslag niet, dan liep je nog door of zat het horloge los.
+        if (drop == null || drop !in 1..100) return
+        val new = history.edit(done.startEpochMs) { it.copy(recovery = drop) } ?: return
+        WorkoutSession.update { if (it.summary?.startEpochMs == new.startEpochMs) it.copy(summary = new) else it }
+        RunLink.send(applicationContext, new)
     }
 
     private fun shutdown(mine: Int) {
@@ -488,10 +568,10 @@ class WorkoutService : LifecycleService() {
         val hr = m.getData(DataType.HEART_RATE_BPM).lastOrNull()?.value?.roundToInt()?.takeIf { it > 0 }
         val hrStats = m.getData(DataType.HEART_RATE_BPM_STATS)
         val speed = m.getData(DataType.SPEED).lastOrNull()?.value
-        val cadenceStats = m.getData(DataType.STEPS_PER_MINUTE_STATS)
+        val cadence = record(m)
 
         m.getData(DataType.LOCATION).forEach {
-            val point = doubleArrayOf(it.value.latitude, it.value.longitude)
+            val point = doubleArrayOf(it.value.latitude, it.value.longitude, sinceStart(it.timeDurationFromBoot).coerceAtLeast(0) / 100 / 10.0)
             if (!restarting) bridge(point)
             route.add(point)
             lastFixMs = SystemClock.elapsedRealtime()
@@ -503,6 +583,7 @@ class WorkoutService : LifecycleService() {
             // Onder 0,6 m/s sta je zo goed als stil: geen tempo tonen. Anders gladstrijken.
             smoothedPace = if (speed <= 0.6) null else (1000 / speed).let { new -> smoothedPace?.let { it * 0.7 + new * 0.3 } ?: new }
         }
+        if (hr != null) lastHrMs = SystemClock.elapsedRealtime()
         if (hr != null && state.status == SessionStatus.ACTIVE) {
             lapHrSum += hr
             lapHrCount++
@@ -516,7 +597,6 @@ class WorkoutService : LifecycleService() {
             elevationGainM = m.getData(DataType.ELEVATION_GAIN_TOTAL)?.total ?: part.elevationGainM,
             avgHr = hrStats?.average?.roundToInt() ?: part.avgHr,
             maxHr = hrStats?.max?.roundToInt() ?: part.maxHr,
-            avgCadence = cadenceStats?.average?.toInt() ?: part.avgCadence,
         )
         val all = base + part
         WorkoutSession.update {
@@ -529,14 +609,47 @@ class WorkoutService : LifecycleService() {
                 maxHrSeen = all.maxHr,
                 distanceM = all.distanceM,
                 currentPaceSecPerKm = if (speed != null) smoothedPace else it.currentPaceSecPerKm,
-                cadence = m.getData(DataType.STEPS_PER_MINUTE).lastOrNull()?.value?.toInt() ?: it.cadence,
-                avgCadence = all.avgCadence,
+                cadence = cadence?.roundToInt() ?: it.cadence,
+                contactMs = m.getData(DataType.GROUND_CONTACT_TIME).lastOrNull()?.value?.toInt()?.takeIf { it > 0 } ?: it.contactMs,
+                bounceCm = m.getData(DataType.VERTICAL_OSCILLATION).lastOrNull()?.value?.takeIf { it > 0 } ?: it.bounceCm,
+                vo2 = vo2 ?: it.vo2,
                 steps = all.steps,
                 calories = all.calories,
-                elevationGainM = all.elevationGainM,
+                elevationGainM = if (sensors.air.height != null) sensors.air.up else all.elevationGainM,
                 altitudeM = m.getData(DataType.ABSOLUTE_ELEVATION).lastOrNull()?.value ?: it.altitudeM,
             )
         }
+    }
+
+    /** Negatief is van voor de start. */
+    private fun sinceStart(boot: Duration) = if (startBootMs == 0L) -1 else boot.toMillis() - startBootMs
+
+    /** Zet de metingen in het verloop, elk op zijn eigen tijdstip. Geeft de cadans van nu. */
+    private fun record(m: DataPointContainer): Double? {
+        if (startBootMs == 0L) return null
+        fun note(type: DeltaDataType<out Number, out SampleDataPoint<out Number>>, to: Measure, least: Double = 0.0) =
+            m.getData(type).forEach { p -> p.value.toDouble().takeIf { it > least }?.let { track.add(to, sinceStart(p.timeDurationFromBoot), it) } }
+        note(DataType.HEART_RATE_BPM, Measure.HEART)
+        note(DataType.SPEED, Measure.SPEED)
+        m.getData(DataType.ABSOLUTE_ELEVATION).lastOrNull()?.let { p -> if (baseHeight == null) baseHeight = p.value - (sensors.air.height ?: 0.0) }
+        // De luchtdruk volgen we liever zelf, zie [form]; zonder die sensor volstaat dit.
+        if (sensors.air.height == null) note(DataType.ABSOLUTE_ELEVATION, Measure.HEIGHT, -500.0)
+        note(DataType.GROUND_CONTACT_TIME, Measure.CONTACT)
+        note(DataType.VERTICAL_OSCILLATION, Measure.BOUNCE)
+        m.getData(DataType.VO2_MAX).lastOrNull()?.value?.takeIf { it in 10.0..95.0 }?.let { vo2 = it }
+
+        var cadence: Double? = null
+        m.getData(DataType.STEPS).forEach { p ->
+            val from = sinceStart(p.startDurationFromBoot)
+            val to = sinceStart(p.endDurationFromBoot)
+            stepRate.add(from, to, p.value)?.let {
+                cadence = it
+                track.spread(Measure.CADENCE, from, to, it)
+            }
+        }
+        if (DataType.STEPS !in supportedTypes || !extras) m.getData(DataType.STEPS_PER_MINUTE).lastOrNull()?.value?.takeIf { it > 0 }?.let { cadence = it.toDouble() }
+        cadence?.let(sensors::expect)
+        return cadence
     }
 
     // --- Bewaking -----------------------------------------------------------------------------------------------
@@ -601,7 +714,7 @@ class WorkoutService : LifecycleService() {
             delay(1000) // de laatste meting van het vorige deel
         }
         client.setUpdateCallback(callback)
-        val ok = quietly { client.startExerciseAsync(exerciseConfig()).await() }
+        val ok = quietly { client.startExerciseAsync(exerciseConfig(extras)).await() }
         log.add(if (ok) "Nieuw deel begonnen" else "Nieuw deel beginnen mislukt")
         if (!ok) return
         val now = System.currentTimeMillis()
@@ -637,14 +750,43 @@ class WorkoutService : LifecycleService() {
             keepPace(s, activeMs)
             follower?.let { navigate(it.state, s) }
             keepFresh(s)
+            form()
+            balance()
             val km = (s.distanceM / 1000).toInt()
             if (km > lastAutoKm) {
                 lastAutoKm = km
                 recordLap(auto = true)
             }
         }
+        if (s.status == SessionStatus.ACTIVE) sensors.start() else sensors.stop()
         updateMetronome()
         guard()
+    }
+
+    /** Om de tien seconden, zoals de vakjes van het verloop. */
+    private fun form() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastFormMs < 10_000) return
+        lastFormMs = now
+        val at = now - startBootMs
+        // Pas noteren als de hoogte bij de start bekend is, anders verspringt de lijn. Komt die niet, dan tellen we vanaf nul.
+        if (baseHeight == null && at > 60_000) baseHeight = 0.0
+        sensors.air.height?.let { h -> baseHeight?.let { track.add(Measure.HEIGHT, at, it + h) } }
+        sensors.arm.recent()?.let { track.add(Measure.ARM, at, it) }
+        sensors.steps.recentLanding()?.let { track.add(Measure.LANDING, at, it) }
+        WorkoutSession.update {
+            it.copy(armDeg = sensors.arm.degrees(), landingG = sensors.steps.landing(), rhythm = sensors.steps.rhythm(),
+                elevationGainM = if (sensors.air.height != null) sensors.air.up else it.elevationGainM, descentM = sensors.air.height?.let { sensors.air.down })
+        }
+    }
+
+    /** Elke minuut: hoe ongelijk liepen je passen? */
+    private fun balance() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBalanceMs < 60_000) return
+        sensors.steps.recent()?.let { track.spread(Measure.BALANCE, lastBalanceMs - startBootMs, now - startBootMs, it) }
+        lastBalanceMs = now
+        WorkoutSession.update { it.copy(imbalance = sensors.steps.percent()) }
     }
 
     /** Trilt, zegt het, en zet het even groot in beeld. */
@@ -884,6 +1026,7 @@ class WorkoutService : LifecycleService() {
         private const val CHANNEL_ID = "workout"
         private const val NOTIFICATION_ID = 1
         private const val MIN_SAVED_MS = 30_000L
+        private const val RECOVERY_FROM_MS = 5 * 60_000L
         private const val END_TIMEOUT_MS = 6000L
         private const val RESCUE_TIMEOUT_MS = 20_000L
         private const val RESTART_END_MS = 6000L
@@ -909,9 +1052,12 @@ class WorkoutService : LifecycleService() {
         private val HEART_RATE_TYPES: Set<DataType<*, *>> = setOf(DataType.HEART_RATE_BPM, DataType.HEART_RATE_BPM_STATS)
         private val WORKOUT_TYPES: List<DataType<*, *>> = listOf(
             DataType.HEART_RATE_BPM, DataType.HEART_RATE_BPM_STATS, DataType.DISTANCE_TOTAL, DataType.SPEED,
-            DataType.STEPS_PER_MINUTE, DataType.STEPS_PER_MINUTE_STATS, DataType.STEPS_TOTAL, DataType.CALORIES_TOTAL,
+            DataType.STEPS_PER_MINUTE, DataType.STEPS_TOTAL, DataType.CALORIES_TOTAL,
             DataType.ELEVATION_GAIN_TOTAL, DataType.ABSOLUTE_ELEVATION, DataType.LOCATION,
         )
+
+        /** Niet elk horloge geeft deze; wat ontbreekt, laten de schermen weg. */
+        private val FORM_TYPES: List<DataType<*, *>> = listOf(DataType.STEPS, DataType.GROUND_CONTACT_TIME, DataType.VERTICAL_OSCILLATION, DataType.VO2_MAX)
 
         val heartRatePermission: String =
             if (Build.VERSION.SDK_INT >= 36) "android.permission.health.READ_HEART_RATE" else Manifest.permission.BODY_SENSORS

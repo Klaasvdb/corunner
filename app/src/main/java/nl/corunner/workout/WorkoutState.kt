@@ -53,7 +53,17 @@ data class WorkoutState(
     val distanceM: Double = 0.0,
     val currentPaceSecPerKm: Double? = null,
     val cadence: Int? = null,
-    val avgCadence: Int? = null,
+    /** Loopstijl; null als het horloge het niet meet of er nog te weinig gelopen is. */
+    val contactMs: Int? = null,
+    val bounceCm: Double? = null,
+    val imbalance: Double? = null,
+    val vo2: Double? = null,
+    val armDeg: Double? = null,
+    val landingG: Double? = null,
+    val rhythm: Double? = null,
+    val descentM: Double? = null,
+    /** Tot dan volgen we na de loop je hartslag; 0 als dat niet (meer) loopt. */
+    val recoveryUntilMs: Long = 0,
     val steps: Long = 0,
     val calories: Double = 0.0,
     val elevationGainM: Double = 0.0,
@@ -71,6 +81,11 @@ data class WorkoutState(
     fun activeMs(now: Long = System.currentTimeMillis()): Long =
         if (status != SessionStatus.ACTIVE || checkpointWallMs <= 0) activeMsAtCheckpoint
         else activeMsAtCheckpoint + (now - checkpointWallMs).coerceAtLeast(0)
+
+    val avgCadence: Int? get() = WorkoutSummary.perMinute(steps, activeMs())
+
+    /** Meter per stap, gemiddeld over de hele loop. */
+    val stepLengthM: Double? get() = if (avgCadence != null && distanceM > 50) (distanceM / steps).takeIf { it in 0.3..2.5 } else null
 
     fun avgPaceSecPerKm(now: Long = System.currentTimeMillis()): Double? =
         if (distanceM > 50) activeMs(now) / distanceM else null

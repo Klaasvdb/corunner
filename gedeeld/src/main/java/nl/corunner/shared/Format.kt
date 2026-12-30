@@ -18,6 +18,9 @@ object Format {
     /** Kilometers met een komma: 4,93 */
     fun km(meters: Double): String = String.format(Locale.GERMANY, "%.2f", meters / 1000)
 
+    /** Met een komma: 2,1 */
+    fun one(value: Double, digits: Int = 1): String = String.format(Locale.GERMANY, "%.${digits}f", value)
+
     fun pace(secPerKm: Double?): String {
         if (secPerKm == null || secPerKm.isNaN() || secPerKm <= 0 || secPerKm > 1800) return "--:--"
         val sec = secPerKm.roundToInt()

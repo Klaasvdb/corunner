@@ -132,9 +132,9 @@ private fun ErrorText(text: String) = Text(
     style = MaterialTheme.typography.bodySmall,
 )
 
-private enum class Page { CONTROLS, MAIN, MAP, HEART, STATS, MUSIC }
+private enum class Page { CONTROLS, MAIN, MAP, HEART, STATS, FORM, MUSIC }
 
-/** De training: bediening ← hoofdscherm → kaart (als je een lus volgt) → hartslag → cijfers → muziek. */
+/** De training: bediening ← hoofdscherm → kaart (als je een lus volgt) → hartslag → cijfers → loopstijl → muziek. */
 @Composable
 fun WorkoutScreen(settings: AppSettings, isAmbient: Boolean, onEnded: () -> Unit) {
     val state by WorkoutSession.state.collectAsStateWithLifecycle()
@@ -164,6 +164,7 @@ fun WorkoutScreen(settings: AppSettings, isAmbient: Boolean, onEnded: () -> Unit
                     Page.MAP -> if (pager.currentPage == page) MapPage(state, state.left(now))
                     Page.HEART -> HeartRatePage(state, settings)
                     Page.STATS -> StatsPage(state, now)
+                    Page.FORM -> FormPage(state)
                     Page.MUSIC -> MusicPage()
                 }
             }
@@ -299,7 +300,7 @@ private fun StatsPage(state: WorkoutState, now: Long) {
         }
         Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
             Metric("+${state.elevationGainM.toInt()}", "m stijging", size = 18.sp)
-            Metric(state.altitudeM?.toInt().orDash(), "m hoogte", size = 18.sp)
+            state.descentM?.let { Metric("−${it.toInt()}", "m daling", size = 18.sp) } ?: Metric(state.altitudeM?.toInt().orDash(), "m hoogte", size = 18.sp)
         }
         state.laps.lastOrNull()?.let {
             Text(
@@ -307,6 +308,30 @@ private fun StatsPage(state: WorkoutState, now: Long) {
                 style = MaterialTheme.typography.bodySmall,
             )
         }
+    }
+}
+
+/** Hoe je loopt. Wat dit horloge niet meet, staat er niet; het verschil tussen je passen komt er na enkele minuten bij. */
+@Composable
+private fun FormPage(state: WorkoutState) = Column(
+    Modifier.fillMaxSize().padding(horizontal = 26.dp),
+    verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Text("Loopstijl", color = SoftPink, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+    Metric(state.cadence.orDash(), "stappen per minuut", size = 38.sp)
+    val rest = listOfNotNull(
+        state.stepLengthM?.let { Format.one(it * 100, 0) to "cm per stap" },
+        state.imbalance?.let { "${Format.one(it)}%" to "verschil l/r" },
+        state.armDeg?.let { "${Format.one(it, 0)}°" to "armzwaai" },
+        state.landingG?.let { "${Format.one(it, 2)} g" to "landing" },
+        // Meer past er niet op een rond scherm; na de loop staat alles in de lijst.
+        state.contactMs?.let { "$it" to "ms contact" },
+        state.bounceCm?.let { Format.one(it) to "cm op en neer" },
+    ).take(4)
+    if (rest.isEmpty()) Text("De rest komt zodra je even loopt", color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+    rest.chunked(2).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) { row.forEach { (v, l) -> Metric(v, l, size = 18.sp) } }
     }
 }
 

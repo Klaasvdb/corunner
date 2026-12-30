@@ -39,6 +39,7 @@ import androidx.wear.compose.foundation.requestFocusOnHierarchyActive
 import androidx.wear.compose.material3.Text
 import app.haaik.core.Fmt
 import app.haaik.core.Route
+import nl.corunner.shared.Format
 import nl.corunner.corunner
 import nl.corunner.data.PlanCopy
 import nl.corunner.map.MapCamera
@@ -142,7 +143,8 @@ fun MapPage(state: WorkoutState, left: String?) {
                 }
                 else -> Text("Nog ${Fmt.dist(n.remainingM)}", fontWeight = FontWeight.Bold, fontSize = 18.sp)
             }
-            if (left != null) Text(left, color = SoftPink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+            val pace = state.currentPaceSecPerKm?.let { "${Format.pace(it)} /km" }
+            listOfNotNull(pace, left).takeIf { it.isNotEmpty() }?.let { Text(it.joinToString(" · "), color = SoftPink, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1) }
         }
     }
 }

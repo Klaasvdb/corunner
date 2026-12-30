@@ -29,6 +29,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.FilledIconButton
 import androidx.wear.compose.material3.FilledTonalIconButton
@@ -36,6 +38,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import kotlinx.coroutines.launch
+import nl.corunner.Updater
 import nl.corunner.data.AppSettings
 import nl.corunner.data.MetronomeOutput
 import nl.corunner.data.SettingsRepository
@@ -45,6 +48,7 @@ import nl.corunner.shared.TapTempo
 import nl.corunner.workout.Haptics
 import nl.corunner.workout.Metronome
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val secondsOrNone = { sec: Int -> if (sec == 0) "Geen" else Format.seconds(sec) }
 
@@ -124,6 +128,8 @@ fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (Edi
         scope.launch { repo.update(block) }
     }
 
+    val update by Updater.step.collectAsStateWithLifecycle()
+
     ListScreen {
         header("Instellingen")
         item { Text("Meldingen en stem stel je in op je gsm, bij Horloge.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
@@ -142,7 +148,38 @@ fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (Edi
         }
         header("Testen")
         item { WideButton("Demo-training", "Nep-run met route", onClick = onDemo) }
-        item { Text("Corunner $version", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+        header("Bijwerken")
+        item {
+            val about = when (val u = update) {
+                is Updater.Step.Available -> "Je hebt ${version}. De app sluit bij het installeren; je trainingen blijven."
+                is Updater.Step.Allow -> "Sta eerst toe dat Corunner apps installeert, en kom dan terug."
+                is Updater.Step.Failed -> u.why
+                is Updater.Step.Newest -> "Corunner $version is de nieuwste versie."
+                else -> "Corunner $version"
+            }
+            Text(about, Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+        }
+        item { UpdateButton(update) }
+    }
+}
+
+/** Eén knop, die telkens de volgende stap doet. */
+@Composable
+private fun UpdateButton(step: Updater.Step) {
+    val context = LocalContext.current
+    when (step) {
+        is Updater.Step.Busy -> WideButton(step.what) {}
+        is Updater.Step.Available -> WideButton("Installeer ${step.info.name}", "${(step.info.size / 1e6).roundToInt().coerceAtLeast(1)} MB", ButtonDefaults.buttonColors()) { Updater.install(context, step.info) }
+        is Updater.Step.Allow -> {
+            // Terug uit de instellingen, met toestemming: meteen verder.
+            LifecycleResumeEffect(step) {
+                if (context.packageManager.canRequestPackageInstalls()) Updater.install(context, step.info)
+                onPauseOrDispose {}
+            }
+            WideButton("Toestaan", colors = ButtonDefaults.buttonColors()) { Updater.allow(context) }
+        }
+        is Updater.Step.Confirm -> WideButton("Bevestig", "Android vraagt je akkoord", ButtonDefaults.buttonColors()) { Updater.ask(context, step.question) }
+        else -> WideButton("Zoek een nieuwe versie") { Updater.check(context) }
     }
 }
 
