@@ -12,7 +12,7 @@ set -euo pipefail
 SRC="${SRC:-/mnt/user/Projects/Corunner}"
 CORUNNER="${CORUNNER:-/mnt/user/appdata/corunner}"
 
-docker run --rm --name corunner-bouw --memory 3500m --cpus 8 \
+docker run --rm --name corunner-bouw --memory 4500m --cpus 8 \
   -v "$SRC":/src:ro -v "$CORUNNER":/corunner -v corunner-werk:/bouw -v corunner-gradle:/root/.gradle \
   -e CORUNNER_SLEUTEL=/corunner/sleutel corunner-bouw:lokaal bash -c '
     set -euo pipefail
