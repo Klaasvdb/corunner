@@ -402,9 +402,9 @@ private fun SlideToStop(ending: Boolean, stop: () -> Unit) {
         val far = at.value >= end * 0.92f
         LaunchedEffect(far) { if (far) buzz.performHapticFeedback(HapticFeedbackType.LongPress) }
         Text(
-            if (ending) "Stoppen…" else if (far) "Laat los" else "Schuif om te stoppen",
+            if (ending) "Stoppen…" else if (far) "Laat los" else "Schuif om\nte stoppen",
             Modifier.fillMaxWidth().padding(start = if (far || ending) 0.dp else SLIDE, end = if (far) SLIDE else 10.dp), color = Color.White, textAlign = TextAlign.Center,
-            maxLines = 1, style = MaterialTheme.typography.labelMedium,
+            maxLines = 2, style = MaterialTheme.typography.labelMedium,
         )
         if (!ending) Box(
             Modifier.offset { IntOffset(at.value.roundToInt(), 0) }.size(SLIDE).padding(4.dp).clip(CircleShape).background(Color.White).draggable(
