@@ -207,11 +207,11 @@ fun RouteScreen(id: String, back: () -> Unit) {
 }
 
 @Composable
-private fun Sure(title: String, text: String, close: () -> Unit, yes: () -> Unit) = AlertDialog(close, {
+private fun Sure(title: String, text: String, close: () -> Unit, does: String = "Wis", yes: () -> Unit) = AlertDialog(close, {
     TextButton({
         close()
         yes()
-    }) { Text("Wis") }
+    }) { Text(does) }
 }, dismissButton = { TextButton(close) { Text("Toch niet") } }, title = { Text(title) }, text = { Text(text) })
 
 @Composable
@@ -324,7 +324,7 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
             Box(Modifier.height(24.dp))
         }
     }
-    if (joining && other != null) Sure("Aan elkaar plakken?", "Je krijgt één training van ${Fmt.dist(w.distanceM + other.distanceM)}. De pauze ertussen telt niet mee. Je kunt ze daarna niet meer splitsen; op je horloge blijven het er twee.", { joining = false }) {
+    if (joining && other != null) Sure("Aan elkaar plakken?", "Je krijgt één training van ${Fmt.dist(w.distanceM + other.distanceM)}. De pauze ertussen telt niet mee. Je kunt ze daarna niet meer splitsen; op je horloge blijven het er twee.", { joining = false }, "Plak") {
         // Het geheel houdt de start van het eerste stuk; stond je op het tweede, dan bestaat dit scherm niet meer.
         if (other.startEpochMs < id) back()
         context.phone.scope.launch { context.phone.trainings.join(id, other.startEpochMs); context.phone.refresh() }
