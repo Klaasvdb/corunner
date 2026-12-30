@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -21,6 +22,7 @@ class RunSensors(context: Context) : SensorEventListener {
     val steps = StepBalance()
     val arm = ArmSwing()
     val air = Barometer()
+    private val silence = Silence()
     private var on = false
 
     /** Voor het logboek: wat zit er in dit horloge. */
@@ -36,6 +38,11 @@ class RunSensors(context: Context) : SensorEventListener {
     fun start() {
         if (on) return
         on = true
+        silence.clear()
+        listenAll()
+    }
+
+    private fun listenAll() {
         listen(Sensor.TYPE_ACCELEROMETER, 10_000)
         listen(Sensor.TYPE_GYROSCOPE, 20_000)
         listen(Sensor.TYPE_PRESSURE, 200_000)
@@ -43,8 +50,22 @@ class RunSensors(context: Context) : SensorEventListener {
 
     /** Ontbreekt een sensor, dan blijft enkel dat cijfer weg. */
     private fun listen(type: Int, periodUs: Int) {
-        manager?.getDefaultSensor(type)?.let { manager.registerListener(this, it, periodUs, BATCH_US) }
+        val sensor = manager?.getDefaultSensor(type) ?: return
+        if (manager.registerListener(this, sensor, periodUs, BATCH_US)) silence.expect(type, SystemClock.elapsedRealtime())
     }
+
+    /** Valt er een sensor stil, dan melden we ze allemaal opnieuw aan. Geeft terug of dat nodig was. */
+    fun check(): Boolean {
+        if (!on || !silence.retry(SystemClock.elapsedRealtime())) return false
+        manager?.unregisterListener(this)
+        steps.pause()
+        arm.pause()
+        listenAll()
+        return true
+    }
+
+    /** De hoogte tegenover de start, enkel als de luchtdruk nu ook echt binnenkomt. */
+    fun heightNow(): Double? = air.height?.takeIf { silence.fresh(Sensor.TYPE_PRESSURE, SystemClock.elapsedRealtime()) }
 
     fun stop() {
         if (!on) return
@@ -61,6 +82,7 @@ class RunSensors(context: Context) : SensorEventListener {
 
     override fun onSensorChanged(e: SensorEvent) {
         val sec = e.timestamp / 1e9
+        silence.heard(e.sensor.type, SystemClock.elapsedRealtime())
         when (e.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> steps.add(sec, e.values[0], e.values[1], e.values[2])
             Sensor.TYPE_GYROSCOPE -> arm.add(sec, e.values[0], e.values[1], e.values[2])

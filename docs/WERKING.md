@@ -100,6 +100,7 @@ Op de emulator geeft het geforceerd stoppen van Health Services precies dat beel
 
 - Na 15 s stilte vraagt de app wat klaarligt; weigert Health Services, dan begint meteen een nieuw deel.
 - Na 25 s meldt ze zich opnieuw aan, na 40 s begint ze een nieuw deel. Klok, schema en totalen lopen door.
+- De ruwe sensoren (versnelling, gyroscoop, luchtdruk) hebben hun eigen bewaking: na 15 s stilte melden we ze opnieuw aan, hoogstens om de 30 s (sinds 0.6.1). Tijdens het gat noteren we geen hoogte.
 - Over het gat telt de rechte lijn tussen twee gps-punten mee; stappen uit het gat zijn weg.
 - Stoppen lukt altijd: blijft de laatste meting uit, dan wordt na enkele seconden bewaard wat er is.
 - Stoppen vraagt een veeg van links naar rechts, vanaf de knop tot het einde (sinds 0.6.1). Twee tikken volstonden vroeger, en regen of een natte mouw kan tikken. Voor een schermlezer blijft het een gewone actie.

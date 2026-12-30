@@ -760,6 +760,7 @@ class WorkoutService : LifecycleService() {
         }
         if (s.status == SessionStatus.ACTIVE) sensors.start() else sensors.stop()
         updateMetronome()
+        if (sensors.check()) log.add("Ruwe sensoren stil, opnieuw aangemeld")
         guard()
     }
 
@@ -771,7 +772,7 @@ class WorkoutService : LifecycleService() {
         val at = now - startBootMs
         // Pas noteren als de hoogte bij de start bekend is, anders verspringt de lijn. Komt die niet, dan tellen we vanaf nul.
         if (baseHeight == null && at > 60_000) baseHeight = 0.0
-        sensors.air.height?.let { h -> baseHeight?.let { track.add(Measure.HEIGHT, at, it + h) } }
+        sensors.heightNow()?.let { h -> baseHeight?.let { track.add(Measure.HEIGHT, at, it + h) } }
         sensors.arm.recent()?.let { track.add(Measure.ARM, at, it) }
         sensors.steps.recentLanding()?.let { track.add(Measure.LANDING, at, it) }
         WorkoutSession.update {
