@@ -85,9 +85,9 @@ Per tien seconden bewaart het horloge ook het **verloop** van elke meting, en bi
 
 ### Bijwerken op het horloge (sinds 0.6)
 
-**Instellingen**, onderaan **Zoek een nieuwe versie** (`Updater.kt`). Het horloge kijkt enkel als je erop tikt.
+**Instellingen**, onderaan **Zoek een nieuwe versie** (`Updater.kt`, gedeeld met de gsm-app). Het horloge kijkt enkel als je erop tikt.
 
-- De versies staan bij de [releases](https://github.com/Klaasvdb/corunner/releases) van deze repo. Het horloge leest er `versie.json` en haalt daarna de APK.
+- De versies staan bij de [releases](https://github.com/Klaasvdb/corunner/releases) van deze repo. Het horloge leest er `versie.json` en haalt daarna de APK; de gsm leest het deel `gsm`.
 - `tools/uitgeven.sh` kijkt de nieuwste APK's na; met `--publiceer` maakt het de release.
 - Voor het installeren kijkt de app grootte, controlesom, versie en sleutel na. Android weigert een andere sleutel sowieso. Trainingen en instellingen blijven staan.
 - Tijdens een training installeert ze niet: dat zou je training afbreken.

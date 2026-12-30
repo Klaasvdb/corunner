@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -49,6 +50,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -72,7 +74,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import nl.corunner.gsm.BuildConfig
+import nl.corunner.link.Updater
 import nl.corunner.gsm.Pairing
 import nl.corunner.gsm.Sync
 import nl.corunner.gsm.R
@@ -89,13 +93,20 @@ import nl.corunner.shared.RunStats
 import nl.corunner.shared.Track
 import nl.corunner.shared.WorkoutSummary
 
+/** Opent de instellingen, met het tandwiel rechtsboven op elk hoofdscherm. */
+val LocalSettings = staticCompositionLocalOf<() -> Unit> { {} }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Page(title: String, back: (() -> Unit)? = null, actions: @Composable () -> Unit = {}, content: @Composable (PaddingValues) -> Unit) = Scaffold(
     topBar = {
         TopAppBar(
             { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            navigationIcon = { if (back != null) IconButton(back) { Glyph(R.drawable.ic_back, "Terug") } }, actions = { actions() },
+            navigationIcon = { if (back != null) IconButton(back) { Glyph(R.drawable.ic_back, "Terug") } },
+            actions = {
+                actions()
+                if (back == null) IconButton(LocalSettings.current) { Glyph(R.drawable.ic_settings, "Instellingen") }
+            },
             windowInsets = TopAppBarDefaults.windowInsets,
         )
     },
@@ -406,19 +417,17 @@ private fun Zones(ms: List<Long>) = Column(verticalArrangement = Arrangement.spa
     }
 }
 
-// --- Instellingen --------------------------------------------------------------------------------------------------------
+// --- Horloge en instellingen --------------------------------------------------------------------------------------------------------
 
 private const val RELEASES = "https://github.com/Klaasvdb/corunner/releases"
 
 private class Watch(val name: String?, val ready: Boolean)
 
 @Composable
-fun SettingsScreen(alerts: () -> Unit, sync: () -> Unit) {
+fun WatchScreen(alerts: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val open = LocalUriHandler.current
-    var turn by remember { mutableIntStateOf(0) }
-    val watch by produceState<Watch?>(null, turn) {
+    val watch by produceState<Watch?>(null) {
         // Blijft kijken zolang dit scherm open is: verbindingen komen en gaan.
         while (true) {
             val ours = context.phone.findWatch()
@@ -426,9 +435,7 @@ fun SettingsScreen(alerts: () -> Unit, sync: () -> Unit) {
             delay(8000)
         }
     }
-    var used by remember { mutableStateOf<Long?>(null) }
-    LaunchedEffect(turn) { used = context.phone.maps.usage().second }
-    Page("Instellingen") { p ->
+    Page("Horloge") { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(16.dp)) {
             val w = watch
             Text(if (w == null) "Horloge zoeken…" else w.name ?: "Geen horloge verbonden", style = MaterialTheme.typography.titleLarge)
@@ -442,8 +449,27 @@ fun SettingsScreen(alerts: () -> Unit, sync: () -> Unit) {
             if (w?.name != null) FilledTonalButton({
                 scope.launch { context.phone.notice.value = if (context.phone.askTrainings()) "Trainingen opgevraagd" else "Horloge antwoordt niet" }
             }, Modifier.padding(top = 10.dp)) { Text("Haal trainingen op") }
+            Title("Tijdens het lopen")
+            Soft("Wat je horloge zegt: hartslag, tempo, afslagen en meer.")
+            OutlinedButton(alerts, Modifier.padding(top = 6.dp)) { Text("Stel meldingen in") }
+            Title("Horloge-app bijwerken")
+            Soft("Dat doe je op het horloge zelf: Meer, Instellingen, helemaal onderaan. Werk ook deze app bij, ze horen bij elkaar.")
+        }
+    }
+}
+
+@Composable
+fun SettingsScreen(back: () -> Unit, alerts: () -> Unit, sync: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val open = LocalUriHandler.current
+    var turn by remember { mutableIntStateOf(0) }
+    var used by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(turn) { used = context.phone.maps.usage().second }
+    Page("Instellingen", back) { p ->
+        Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Title("Meldingen")
-            Soft("Wat je horloge tijdens het lopen zegt, en je herinneringen.")
+            Soft("Je herinneringen, en wat je horloge tijdens het lopen zegt.")
             OutlinedButton(alerts, Modifier.padding(top = 6.dp)) { Text("Stel meldingen in") }
             Title("Synchroniseren")
             val state by context.phone.sync.state.collectAsState()
@@ -452,13 +478,13 @@ fun SettingsScreen(alerts: () -> Unit, sync: () -> Unit) {
             Soft(if (s?.key == null) "Bewaar je schema, trainingen en routes ook op je eigen server." else s.problem ?: if (s.okAt > 0) "Laatst gelukt: ${Fmt.date(s.okAt)}, ${Fmt.time(s.okAt)}" else "Gekoppeld")
             OutlinedButton(sync, Modifier.padding(top = 6.dp)) { Text(if (s?.key == null) "Koppel met je server" else "Bekijk") }
             Title("Corunner bijwerken")
-            Soft("Deze app is versie ${BuildConfig.VERSION_NAME}. Of er een nieuwere is, zie je op GitHub.")
-            OutlinedButton({
-                runCatching { open.openUri(RELEASES) }.onFailure { context.phone.notice.value = "Geen browser gevonden om GitHub te openen" }
-            }, Modifier.padding(top = 6.dp)) { Text("Bekijk versies op GitHub") }
-            Soft("corunner-gsm-….apk is voor deze gsm: downloaden en openen.", Modifier.padding(top = 6.dp))
-            Soft("Je horloge werk je op het horloge zelf bij: Instellingen, helemaal onderaan.", Modifier.padding(top = 6.dp))
-            Soft("Werk ze samen bij, ze horen bij elkaar.", Modifier.padding(top = 6.dp))
+            val update by Updater.step.collectAsState()
+            Soft(Updater.explain(update, BuildConfig.VERSION_NAME))
+            UpdateButton(update)
+            Soft("Je horloge werk je op het horloge zelf bij, zie Horloge.", Modifier.padding(top = 6.dp))
+            TextButton({
+                runCatching { open.openUri(RELEASES) }.onFailure { context.phone.notice.value = "Geen browser gevonden" }
+            }) { Text("Wat is er nieuw?") }
             Title("Opslag")
             Soft("Kaarten op deze telefoon: ${used?.let { Fmt.size(it) } ?: "…"}")
             TextButton({
@@ -471,6 +497,27 @@ fun SettingsScreen(alerts: () -> Unit, sync: () -> Unit) {
             Soft("Kaart en paden: © OpenStreetMap-bijdragers (ODbL), tegels van OpenFreeMap en OpenMapTiles. Plekken: OpenStreetMap en Wikipedia (CC BY-SA). Foto's: Wikimedia Commons, maker en licentie via Over de foto. Hoogte: Terrain Tiles op AWS. Topokaarten: © NGI-IGN CartoWeb.be (CC BY-NC) en © OpenTopoMap (CC-BY-SA, gegevens OpenStreetMap en SRTM). Luchtfoto: © Digitaal Vlaanderen.")
             Soft("Je trainingen gaan van je horloge naar je gsm, en naar je eigen server als je die koppelt. Bekijk je de kaart of zoek je routes, dan zien deze diensten welk gebied je bekijkt.", Modifier.padding(top = 10.dp))
         }
+    }
+}
+
+/** Eén knop, die telkens de volgende stap doet. */
+@Composable
+private fun UpdateButton(step: Updater.Step) {
+    val context = LocalContext.current
+    val m = Modifier.padding(top = 6.dp)
+    when (step) {
+        is Updater.Step.Busy -> OutlinedButton({}, m, enabled = false) { Text(step.what) }
+        is Updater.Step.Available -> Button({ Updater.install(context, step.info) }, m) { Text("Installeer ${step.info.name} (${Fmt.size(step.info.size.toLong())})") }
+        is Updater.Step.Allow -> {
+            // Terug uit de instellingen, met toestemming: meteen verder.
+            LifecycleResumeEffect(step) {
+                if (context.packageManager.canRequestPackageInstalls()) Updater.install(context, step.info)
+                onPauseOrDispose {}
+            }
+            Button({ Updater.allow(context) }, m) { Text("Toestaan") }
+        }
+        is Updater.Step.Confirm -> Button({ Updater.ask(context, step.question) }, m) { Text("Bevestig bij Android") }
+        else -> OutlinedButton({ Updater.check(context) }, m) { Text("Zoek een nieuwe versie") }
     }
 }
 

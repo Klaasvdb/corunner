@@ -1,4 +1,4 @@
-package nl.corunner
+package nl.corunner.link
 
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
@@ -20,15 +20,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import nl.corunner.gedeeld.BuildConfig
 import nl.corunner.shared.UpdateInfo
-import nl.corunner.workout.SessionStatus
-import nl.corunner.workout.WorkoutSession
 import java.io.File
 import java.io.IOException
 import java.security.MessageDigest
 
 /**
- * Werkt de horloge-app bij vanaf het horloge zelf. Kijkt enkel als je erom vraagt. Android neemt een nieuwe versie alleen aan
+ * Werkt de app bij, op de gsm en op het horloge, elk voor zich. Kijkt enkel als je erom vraagt. Android neemt een nieuwe versie alleen aan
  * met dezelfde ondertekensleutel, en laat dan al je trainingen en instellingen staan.
  */
 object Updater {
@@ -38,7 +37,7 @@ object Updater {
         data object Newest : Step
         data class Available(val info: UpdateInfo) : Step
 
-        /** Het horloge moet eerst toestaan dat Corunner apps installeert. */
+        /** Je toestel moet eerst toestaan dat Corunner apps installeert. */
         data class Allow(val info: UpdateInfo) : Step
 
         /** Android wil eerst je ja. De vraag is op een horloge snel weggeveegd, dus ze kan opnieuw. */
@@ -52,6 +51,12 @@ object Updater {
     /** Leeft zo lang als de app: weggaan uit Instellingen stopt een download niet. */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
+    /** Welke app dit is: in versie.json staat de gsm-app apart. Null is het horloge. */
+    var part: String? = null
+
+    /** Waarom installeren nu niet mag, of null. Installeren sluit de app. */
+    var refuse: () -> String? = { null }
+
     /** Stopt met een uitleg die je op het scherm mag lezen. */
     private class Stop(val why: String) : Exception(why)
 
@@ -59,7 +64,7 @@ object Updater {
         val app = context.applicationContext
         val text = net("Geen verbinding. Probeer straks opnieuw.") { Net.get(null, "$REPO/releases/latest/download/versie.json", maxBytes = 64_000) }
             ?: throw Stop("Er staat nog geen versie klaar.")
-        val info = UpdateInfo.parse(String(text), REPO) ?: throw Stop("De versie op de downloadpagina is niet leesbaar.")
+        val info = UpdateInfo.parse(String(text), REPO, part) ?: throw Stop("De versie op de downloadpagina is niet leesbaar.")
         if (info.code > app.installed()) Step.Available(info) else Step.Newest
     }
 
@@ -70,12 +75,12 @@ object Updater {
             return
         }
         run("Downloaden…") {
-            refuseDuringRun()
+            mayInstall()
             val bytes = net("De download is afgebroken. Probeer opnieuw.") { Net.get(null, info.apk, 60_000, info.size) } ?: throw Stop("Deze versie is niet te downloaden.")
             flow.value = Step.Busy("Installeren…")
             withContext(Dispatchers.IO) {
                 verify(app, bytes, info)
-                refuseDuringRun()
+                mayInstall()
                 commit(app, bytes)
             }
             // Android antwoordt aan [UpdateReceiver].
@@ -86,12 +91,12 @@ object Updater {
     /** Opent de instelling "onbekende apps installeren" voor Corunner; niet elk horloge heeft dat scherm. */
     fun allow(context: Context) {
         val screen = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (runCatching { context.startActivity(screen) }.isFailure) fail("Je horloge heeft geen scherm om dit toe te staan. Zet de nieuwe versie erop vanaf een computer.")
+        if (runCatching { context.startActivity(screen) }.isFailure) fail("Je toestel heeft geen scherm om dit toe te staan. Zet de nieuwe versie erop vanaf een computer.")
     }
 
     fun ask(context: Context, question: Intent) {
         flow.value = Step.Confirm(question)
-        if (runCatching { context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure) fail("Je horloge kan de vraag van Android niet tonen.")
+        if (runCatching { context.startActivity(question.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isFailure) fail("Je toestel kan de vraag van Android niet tonen.")
     }
 
     internal fun fail(why: String) {
@@ -124,10 +129,17 @@ object Updater {
         throw Stop(why)
     }
 
-    /** Installeren sluit de app, en dus ook je training. */
-    private fun refuseDuringRun() {
-        val s = WorkoutSession.state.value
-        if (s.status != SessionStatus.IDLE && s.status != SessionStatus.ENDED || s.recoveryUntilMs > 0) throw Stop("Je training loopt nog. Werk daarna bij.")
+    private fun mayInstall() {
+        refuse()?.let { throw Stop(it) }
+    }
+
+    /** Wat er bij de knop hoort te staan. */
+    fun explain(step: Step, version: String): String = when (step) {
+        is Step.Available -> "Je hebt $version. De app sluit bij het installeren; je trainingen blijven."
+        is Step.Allow -> "Sta eerst toe dat Corunner apps installeert, en kom dan terug."
+        is Step.Failed -> step.why
+        is Step.Newest -> "Corunner $version is de nieuwste versie."
+        else -> "Corunner $version"
     }
 
     private fun Context.installed() = packageManager.getPackageInfo(packageName, 0).longVersionCode
@@ -147,7 +159,7 @@ object Updater {
             // Sommige toestellen geven de sleutel van een bestand niet; dan beslist Android zelf.
             if (theirs.isNotEmpty() && ours.isNotEmpty() && theirs != ours) throw Stop(OTHER_KEY)
         } catch (e: IOException) {
-            throw Stop("Te weinig plaats op je horloge.")
+            throw Stop("Te weinig plaats op je toestel.")
         } finally {
             file.delete()
         }
@@ -193,7 +205,7 @@ object Updater {
     internal fun current(context: Context, id: Int) = id != NONE && prefs(context).getInt("sessie", NONE) == id
 
     internal const val NONE = -1
-    internal const val OTHER_KEY = "Deze versie heeft een andere sleutel. Verwijder Corunner niet: dan ben je je trainingen op het horloge kwijt."
+    internal const val OTHER_KEY = "Deze versie heeft een andere sleutel. Verwijder Corunner niet: dan ben je je trainingen op dit toestel kwijt."
     private const val REPO = BuildConfig.UPDATES
 }
 
@@ -205,12 +217,12 @@ class UpdateReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val question = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                if (question != null) Updater.ask(context, question) else Updater.fail("Je horloge kan de vraag van Android niet tonen.")
+                if (question != null) Updater.ask(context, question) else Updater.fail("Je toestel kan de vraag van Android niet tonen.")
             }
             PackageInstaller.STATUS_SUCCESS -> Updater.done()
             PackageInstaller.STATUS_FAILURE_ABORTED -> Updater.fail("Niet bijgewerkt: de installatie is geannuleerd.")
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE -> Updater.fail(Updater.OTHER_KEY)
-            PackageInstaller.STATUS_FAILURE_STORAGE -> Updater.fail("Te weinig plaats op je horloge.")
+            PackageInstaller.STATUS_FAILURE_STORAGE -> Updater.fail("Te weinig plaats op je toestel.")
             else -> {
                 Log.w("Corunner", "Installeren mislukt: $status ${intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)}")
                 Updater.fail("Installeren is mislukt. Je oude versie werkt nog.")

@@ -48,6 +48,11 @@ class MeasureTest {
         assertNull(UpdateInfo.parse(text(size = 5_000_000_000), repo))
         assertNull(UpdateInfo.parse(text(code = 0), repo))
         assertNull(UpdateInfo.parse("<html>", repo))
+        // De gsm leest haar eigen deel, en neemt nooit de horloge-app.
+        assertNull(UpdateInfo.parse(text(), repo, "gsm"))
+        val both = JSONObject(text()).put("gsm", JSONObject(text(code = 100_010))).toString()
+        assertEquals(10L, UpdateInfo.parse(both, repo)?.code)
+        assertEquals(100_010L, UpdateInfo.parse(both, repo, "gsm")?.code)
     }
 
     /** Een pols die zwaait (halve stapfrequentie) met een uitdovend schokje per landing, plus ruis. */

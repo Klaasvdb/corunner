@@ -605,6 +605,7 @@ fun DiscoverScreen(openRoute: (String) -> Unit, openSession: (String) -> Unit, m
             onPlace = { if (model.draw) model.tap(it.lat to it.lon) else model.place = it }, onTap = { la, lo -> model.tap(la to lo) },
         )
         Column(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp).padding(top = 44.dp), Arrangement.spacedBy(4.dp)) {
+            SmallFloatingActionButton(onClick = LocalSettings.current) { Glyph(nl.corunner.gsm.R.drawable.ic_settings, "Instellingen") }
             SmallFloatingActionButton(onClick = {
                 val ok = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
                 if (ok.any { ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED }) scope.launch { locate() } else ask.launch(ok.toTypedArray())

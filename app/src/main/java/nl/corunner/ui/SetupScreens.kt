@@ -38,7 +38,7 @@ import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.ScreenScaffold
 import androidx.wear.compose.material3.Text
 import kotlinx.coroutines.launch
-import nl.corunner.Updater
+import nl.corunner.link.Updater
 import nl.corunner.data.AppSettings
 import nl.corunner.data.MetronomeOutput
 import nl.corunner.data.SettingsRepository
@@ -132,7 +132,7 @@ fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (Edi
 
     ListScreen {
         header("Instellingen")
-        item { Text("Meldingen en stem stel je in op je gsm, bij Instellingen.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+        item { Text("Meldingen en stem stel je in op je gsm, bij Horloge.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
         item { Toggle("Auto-pauze", settings.autoPause, "Pauzeert als je stilstaat") { on -> change { it.copy(autoPause = on) } } }
         header("Hartslag")
         item { WideButton("Max. hartslag", "${settings.maxHr} bpm") { onEdit(EditKey.MAX_HR) } }
@@ -150,14 +150,7 @@ fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (Edi
         item { WideButton("Demo-training", "Nep-run met route", onClick = onDemo) }
         header("Bijwerken")
         item {
-            val about = when (val u = update) {
-                is Updater.Step.Available -> "Je hebt ${version}. De app sluit bij het installeren; je trainingen blijven."
-                is Updater.Step.Allow -> "Sta eerst toe dat Corunner apps installeert, en kom dan terug."
-                is Updater.Step.Failed -> u.why
-                is Updater.Step.Newest -> "Corunner $version is de nieuwste versie."
-                else -> "Corunner $version"
-            }
-            Text(about, Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
+            Text(Updater.explain(update, version), Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall)
         }
         item { UpdateButton(update) }
     }

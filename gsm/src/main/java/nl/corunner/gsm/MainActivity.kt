@@ -17,6 +17,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -47,7 +48,9 @@ import nl.corunner.gsm.ui.TrainingScreen
 import nl.corunner.gsm.ui.TrainingsScreen
 import nl.corunner.gsm.ui.RouteScreen
 import nl.corunner.gsm.ui.RoutesScreen
+import nl.corunner.gsm.ui.LocalSettings
 import nl.corunner.gsm.ui.SettingsScreen
+import nl.corunner.gsm.ui.WatchScreen
 import java.io.IOException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -102,7 +105,7 @@ private class Tab(val path: String, val label: String, val icon: Int)
 
 private val TABS = listOf(
     Tab("schema", "Schema", R.drawable.ic_plan),
-    Tab("kaart", "Kaart", R.drawable.ic_map), Tab("routes", "Routes", R.drawable.ic_route), Tab("trainingen", "Trainingen", R.drawable.ic_run), Tab("instellingen", "Instellingen", R.drawable.ic_settings),
+    Tab("kaart", "Kaart", R.drawable.ic_map), Tab("routes", "Routes", R.drawable.ic_route), Tab("trainingen", "Trainingen", R.drawable.ic_run), Tab("horloge", "Horloge", R.drawable.ic_watch),
 )
 
 @Composable
@@ -137,9 +140,11 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
             val path = at?.destination?.route.orEmpty()
             NavigationBar {
                 TABS.forEach { t ->
-                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && (path.startsWith("training/") || path.startsWith("evolutie")) || t.path == "instellingen" && path.startsWith("instellingen/") ||
+                    val on = path == t.path || t.path == "routes" && path.startsWith("route/") || t.path == "trainingen" && (path.startsWith("training/") || path.startsWith("evolutie")) ||
                         t.path == "schema" && (path.startsWith("sessie/") || path.startsWith("schema/"))
                     NavigationBarItem(on, {
+                        // Instellingen hoort bij geen enkel tabblad en blijft er dus niet in hangen.
+                        if (path.startsWith("instellingen")) nav.popBackStack("instellingen", true)
                         // De kaart ligt altijd onderaan.
                         if (t.path == "kaart") nav.popBackStack("kaart", false) else nav.navigate(t.path) {
                             popUpTo("kaart") { saveState = true }
@@ -151,7 +156,7 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
             }
         },
     ) { p ->
-        NavHost(nav, "kaart", Modifier.fillMaxSize().padding(p)) {
+        CompositionLocalProvider(LocalSettings provides { nav.navigate("instellingen") { launchSingleTop = true } }) { NavHost(nav, "kaart", Modifier.fillMaxSize().padding(p)) {
             composable("kaart") { DiscoverScreen({ nav.navigate("route/$it") }, { nav.navigate("sessie/$it") { launchSingleTop = true } }) }
             composable("schema") { PlanScreen({ nav.navigate("sessie/$it") }, { nav.navigate("schema/maken") }, { nav.navigate("schema/instellingen") }) { nav.popBackStack("kaart", false) } }
             composable("schema/maken") { PlanSetupScreen { nav.popBackStack("schema", false) } }
@@ -165,9 +170,10 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
             composable("evolutie/{wat}") { e -> TrendScreen(Trend.valueOf(e.arguments?.getString("wat") ?: Trend.VO2.name), { nav.popBackStack() }) { nav.navigate("training/$it") } }
             composable("trainingen") { TrainingsScreen({ nav.navigate("evolutie") }) { nav.navigate("training/$it") } }
             composable("training/{id}") { e -> TrainingScreen(e.arguments?.getString("id")?.toLongOrNull() ?: 0) { nav.popBackStack() } }
-            composable("instellingen") { SettingsScreen({ nav.navigate("instellingen/meldingen") }) { nav.navigate("instellingen/sync") } }
+            composable("horloge") { WatchScreen { nav.navigate("instellingen/meldingen") } }
+            composable("instellingen") { SettingsScreen({ nav.popBackStack() }, { nav.navigate("instellingen/meldingen") }) { nav.navigate("instellingen/sync") } }
             composable("instellingen/meldingen") { AlertsScreen { nav.popBackStack() } }
             composable("instellingen/sync") { SyncScreen { nav.popBackStack() } }
-        }
+        } }
     }
 }

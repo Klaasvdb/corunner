@@ -22,6 +22,7 @@ import nl.corunner.plan.ClimbGoal
 import nl.corunner.gsm.ui.BaseMap
 import nl.corunner.gsm.ui.OfflineMaps
 import nl.corunner.link.RunLink
+import nl.corunner.link.Updater
 import nl.corunner.plan.Coach
 import nl.corunner.plan.WatchPlan
 import org.maplibre.android.MapLibre
@@ -95,6 +96,7 @@ class GsmApp : Application() {
         super.onCreate()
         Brand.name = "Corunner"
         Brand.userAgent = "Corunner/${BuildConfig.VERSION_NAME} (running app)"
+        Updater.part = "gsm"
         MapLibre.getInstance(this)
         scope.launch { attempt { refresh() } }
     }

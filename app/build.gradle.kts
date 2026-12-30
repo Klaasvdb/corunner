@@ -21,8 +21,6 @@ android {
         targetSdk = 36
         versionCode = 10
         versionName = "0.6.1"
-        // Hier zoekt het horloge nieuwe versies, zonder aanmelden; de repo moet dus openbaar zijn.
-        buildConfigField("String", "UPDATES", "\"${findProperty("updates") ?: "https://github.com/Klaasvdb/corunner"}\"")
     }
     signingConfigs {
         if (!sleutel.isEmpty) create("vast") {
@@ -47,10 +45,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    buildFeatures {
-        compose = true
-        buildConfig = true
-    }
+    buildFeatures { compose = true }
 }
 
 dependencies {

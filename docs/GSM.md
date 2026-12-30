@@ -8,7 +8,8 @@ Vijf tabs, in de stijl van Haaik.
 | **Kaart** | *Mooie lus*: kies vertrek (van thuis, eerst fietsen of een andere plek) en afstand (2 tot 32 km, per halve kilometer), krijg tot drie lussen. *Zelf tekenen*: tik punten aan, de weg ertussen volgt de paden. Highlights, vier achtergrondkaarten |
 | **Routes** | Bewaarde routes met kaart, hoogteprofiel en verwachte tijd; hernoemen, omkeren, delen als gpx, gpx openen |
 | **Trainingen** | Komen vanzelf van het horloge. Kilometers per week, je evolutie, en per training een kaart gekleurd naar tempo, loopstijl, verloop, hartslagzones en kilometertijden |
-| **Instellingen** | Verbinding met je horloge, wat er op je horloge staat, meldingen, synchroniseren, bijwerken, kaartopslag, bronvermelding |
+| **Horloge** | Verbinding, trainingen ophalen, meldingen tijdens het lopen |
+| Tandwiel rechtsboven: **Instellingen** | Meldingen, synchroniseren, bijwerken, kaartopslag, bronvermelding |
 
 ## Routes voor lopers
 
@@ -31,14 +32,14 @@ De routezoeker is die van Haaik ([hoe die werkt](../haaik/docs/MOOIE-ROUTES.md))
 
 ## Meldingen
 
-Alles staat op een plek, bij **Instellingen**, **Meldingen**: herinneringen op de gsm, en wat het horloge tijdens het lopen zegt (hartslag, stukken, tempo, afslagen, elke kilometer, stem). *Elke kilometer* staat standaard uit.
+Alles staat op een plek, bij **Meldingen**, te openen vanuit **Instellingen** en **Horloge**: herinneringen op de gsm, en wat het horloge tijdens het lopen zegt (hartslag, stukken, tempo, afslagen, elke kilometer, stem). *Elke kilometer* staat standaard uit.
 
 ## Bijwerken
 
-Bij **Instellingen**, **Corunner bijwerken** staat de versie van de gsm-app en een knop naar de [releases op GitHub](https://github.com/Klaasvdb/corunner/releases). De versie op het horloge staat op het horloge zelf, ook onderaan bij *Instellingen*.
+Bij **Instellingen** (tandwiel), **Corunner bijwerken** staat de versie van de gsm-app, met de knop **Zoek een nieuwe versie** (vanaf 0.6.1). De gsm downloadt en installeert zelf; de eerste keer vraagt Android of Corunner apps mag installeren.
 
-- De app kijkt niet zelf of er iets nieuws is; dat zie je in je browser.
-- `corunner-gsm-….apk`: op de gsm downloaden en openen. Android vraagt de eerste keer of je browser apps mag installeren.
+- De app kijkt enkel als je op de knop tikt.
+- Van 0.6.0 of ouder: download `corunner-gsm-….apk` bij de [releases](https://github.com/Klaasvdb/corunner/releases) en open het bestand.
 - Horloge, vanaf 0.6.0: op het horloge zelf bij **Instellingen**, onderaan **Zoek een nieuwe versie**. Het horloge downloadt en installeert zelf, zie [WERKING.md](WERKING.md#bijwerken-op-het-horloge-sinds-06).
 - Horloge, voor de eerste keer of van een oudere versie: `corunner-horloge-….apk` vanaf een computer, via draadloze foutopsporing. Op de Unraid-server doet `tools/horloge.sh installeer` dat, met de nieuwste APK die daar gebouwd is.
 - Werk beide samen bij.

@@ -6,7 +6,12 @@ plugins {
 android {
     namespace = "nl.corunner.gedeeld"
     compileSdk = 37
-    defaultConfig { minSdk = 28 }
+    defaultConfig {
+        minSdk = 28
+        // Hier zoeken gsm en horloge nieuwe versies, zonder aanmelden; de repo moet dus openbaar zijn.
+        buildConfigField("String", "UPDATES", "\"${findProperty("updates") ?: "https://github.com/Klaasvdb/corunner"}\"")
+    }
+    buildFeatures { buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
