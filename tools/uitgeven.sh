@@ -57,6 +57,11 @@ vorige=$(curl -fsSL "$pagina/latest/download/versie.json" 2>/dev/null | jq .vers
 gh release create "v$versie" "$uit/$g" "$uit/$h" "$uit/versie.json" -R $REPO --target "$(git rev-parse HEAD)" --latest --title "Corunner $versie" --notes-file "$notities"
 
 # Zoals een horloge het ziet: zonder aanmelden.
-[ "$(curl -fsSL "$pagina/latest/download/versie.json" | jq .versionCode)" = "$code" ] || fout "Uitgegeven, maar de pagina toont die versie (nog) niet zonder aanmelden. Is de repo openbaar?"
+# GitHub verwijst soms nog enkele minuten naar de vorige versie.
+for _ in $(seq 20); do
+  nu=$(curl -fsSL "$pagina/latest/download/versie.json" 2>/dev/null | jq .versionCode || true)
+  [ "$nu" = "$code" ] && break; sleep 15
+done
+[ "$nu" = "$code" ] || fout "Uitgegeven, maar de pagina toont die versie nog niet zonder aanmelden. Is de repo openbaar?"
 curl -fsSL "$pagina/download/v$versie/$h" | cmp - "$uit/$h" || fout "De download verschilt van wat er gebouwd is."
 echo "Online: $versie ($code)"
