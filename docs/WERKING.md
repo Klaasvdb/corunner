@@ -102,6 +102,7 @@ Op de emulator geeft het geforceerd stoppen van Health Services precies dat beel
 - Na 25 s meldt ze zich opnieuw aan, na 40 s begint ze een nieuw deel. Klok, schema en totalen lopen door.
 - Over het gat telt de rechte lijn tussen twee gps-punten mee; stappen uit het gat zijn weg.
 - Stoppen lukt altijd: blijft de laatste meting uit, dan wordt na enkele seconden bewaard wat er is.
+- Stoppen vraagt een veeg van links naar rechts, vanaf de knop tot het einde (sinds 0.6.1). Twee tikken volstonden vroeger, en regen of een natte mouw kan tikken. Voor een schermlezer blijft het een gewone actie.
 - `files/logboek.txt` houdt bij wat er gebeurde, zonder plaatsen: `tools/horloge.sh logboek`.
 
 ## Anders dan in 0.1
