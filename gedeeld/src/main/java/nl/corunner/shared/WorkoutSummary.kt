@@ -45,6 +45,8 @@ data class WorkoutSummary(
     /** VO₂max volgens het horloge zelf. */
     val vo2: Double? = null,
     val track: Track? = null,
+    /** Aan elkaar geplakt uit trainingen met deze starttijden; leeg bij een gewone training. */
+    val parts: List<Long> = emptyList(),
 ) {
     val avgPaceSecPerKm: Double? get() = if (distanceM > 50) activeMs / distanceM else null
 
@@ -85,6 +87,7 @@ data class WorkoutSummary(
             if (recovery != null) it.put("herstel", recovery)
             if (vo2 != null) it.put("vo2", vo2)
             if (track != null) it.put("verloop", track.toJson())
+            if (parts.isNotEmpty()) it.put("delen", JSONArray(parts))
         }
 
     companion object {
@@ -126,6 +129,7 @@ data class WorkoutSummary(
                 recovery = o.intOrNull("herstel"),
                 vo2 = o.numberOrNull("vo2"),
                 track = o.optJSONObject("verloop")?.let(Track::fromJson),
+                parts = o.optJSONArray("delen")?.let { a -> List(a.length()) { a.getLong(it) } }.orEmpty(),
             )
         }
 

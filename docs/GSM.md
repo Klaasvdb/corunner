@@ -51,6 +51,7 @@ Bij **Instellingen** (tandwiel), **Corunner bijwerken** staat de versie van de g
 - De gsm bewaart alles, het horloge de laatste honderd. Wat je op de gsm wist, komt niet terug.
 - Horloge en gsm praten enkel met elkaar als beide APK's hetzelfde id en dezelfde sleutel hebben; `tools/bouw.sh` zorgt daarvoor.
 - Een demo-training blijft op het horloge.
+- **Plak aan elkaar**: ligt er minder dan twee uur tussen twee trainingen, dan kun je er bij een van beide één van maken (`JoinRuns`). De tijd ertussen telt niet als looptijd, en de kilometers worden over de naad heen opnieuw geteld. Op het horloge blijven het er twee.
 
 ## Wat uit Haaik komt
 

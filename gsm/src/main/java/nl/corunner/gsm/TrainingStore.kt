@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import nl.corunner.shared.JoinRuns
 import nl.corunner.shared.WorkoutSummary
 import org.json.JSONArray
 import org.json.JSONObject
@@ -43,11 +44,30 @@ class TrainingStore(context: Context) {
     suspend fun receive(w: WorkoutSummary) = lock.withLock {
         val all = read()
         if (w.demo || w.startEpochMs in readWiped()) return@withLock
+        // Het horloge kent enkel de losse stukken; die mogen het geheel niet vervangen. Je oordeel nemen we wel over.
+        val whole = all.firstOrNull { it.startEpochMs == w.startEpochMs }?.takeIf { it.parts.isNotEmpty() && w.parts.isEmpty() }
+        write(if (whole == null) w else whole.copy(feeling = whole.feeling ?: w.feeling, pain = whole.pain || w.pain))
+    }
+
+    private suspend fun write(w: WorkoutSummary) {
+        val all = read()
         withContext(Dispatchers.IO) { File(dir, "${w.startEpochMs}.json").writeSafely(w.toJson().toString().toByteArray()) }
         state.value = (all.filter { it.startEpochMs != w.startEpochMs } + w).sortedByDescending { it.startEpochMs }
     }
 
-    suspend fun delete(start: Long) = lock.withLock {
+    /** Plakt twee stukken van een loop aan elkaar. Het geheel staat eerst op schijf voor het tweede stuk verdwijnt. */
+    suspend fun join(x: Long, y: Long): Long? = lock.withLock {
+        val both = read().filter { it.startEpochMs == x || it.startEpochMs == y }
+        if (both.size != 2 || !JoinRuns.fits(both[0], both[1])) return@withLock null
+        val whole = JoinRuns.join(both[0], both[1])
+        write(whole)
+        wipe(maxOf(x, y))
+        whole.startEpochMs
+    }
+
+    suspend fun delete(start: Long) = lock.withLock { wipe(start) }
+
+    private suspend fun wipe(start: Long) {
         val all = read()
         val gone = readWiped() + start
         withContext(Dispatchers.IO) {

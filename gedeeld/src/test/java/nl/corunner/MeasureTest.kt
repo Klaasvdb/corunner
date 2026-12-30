@@ -9,6 +9,7 @@ import nl.corunner.plan.smooth
 import nl.corunner.shared.ArmSwing
 import nl.corunner.shared.Barometer
 import nl.corunner.shared.DemoData
+import nl.corunner.shared.JoinRuns
 import nl.corunner.shared.Measure
 import nl.corunner.shared.PaceTrack
 import nl.corunner.shared.Split
@@ -32,6 +33,57 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class MeasureTest {
+    @Test
+    fun `twee stukken van een loop worden een geheel`() {
+        val base = DemoData.workout(1_000_000_000_000L).copy(demo = false, sessionId = null, feeling = null)
+        val a = base.copy(
+            activeMs = 900_000, distanceM = 2500.0, steps = 2250, avgHr = 140, maxHr = 160, splits = listOf(Split(1, 360_000, 138), Split(2, 360_000, 141)),
+            zoneMs = listOf(0, 900_000, 0, 0, 0), route = listOf(doubleArrayOf(50.0, 4.0, 0.0), doubleArrayOf(50.01, 4.0, 900.0)),
+            track = nl.corunner.shared.Track(10, mapOf(Measure.HEART to List(90) { 140.0 })), descentM = 5.0, landingG = null, armDeg = 60.0, recovery = 20, sessionId = "x",
+        )
+        val b = base.copy(
+            startEpochMs = a.startEpochMs + 1_200_000, activeMs = 300_000, distanceM = 1000.0, steps = 750, avgHr = 150, maxHr = 170, splits = listOf(Split(1, 300_000, 150)),
+            zoneMs = listOf(0, 0, 300_000, 0, 0), route = listOf(doubleArrayOf(50.01, 4.0, 1.0), doubleArrayOf(50.02, 4.0, 300.0)),
+            track = nl.corunner.shared.Track(10, mapOf(Measure.HEART to List(30) { 150.0 }, Measure.SPEED to List(30) { 3.3 })), descentM = null, landingG = 0.5, armDeg = 80.0, recovery = 30,
+        )
+        assertTrue(JoinRuns.fits(b, a))
+        assertFalse(JoinRuns.fits(a, b.copy(startEpochMs = a.startEpochMs + 4 * 3_600_000)))
+        assertFalse(JoinRuns.fits(a, a))
+        assertFalse(JoinRuns.fits(a, b.copy(demo = true)))
+        assertEquals(b, JoinRuns.partner(a, listOf(a, b, b.copy(startEpochMs = a.startEpochMs - 86_400_000))))
+
+        val w = JoinRuns.join(b, a)
+        assertEquals(a.startEpochMs, w.startEpochMs)
+        assertEquals(1_200_000L, w.activeMs)
+        assertEquals(3500.0, w.distanceM, 1e-9)
+        assertEquals(3000L, w.steps)
+        assertEquals(150, w.cadence)
+        assertEquals(143, w.avgHr) // 140 en 150, naar looptijd
+        assertEquals(170, w.maxHr)
+        assertEquals("x", w.sessionId)
+        assertEquals(30, w.recovery)
+        assertEquals(5.0, w.descentM!!, 1e-9)
+        assertEquals(0.5, w.landingG!!, 1e-9)
+        assertEquals(65.0, w.armDeg!!, 1e-9)
+        assertEquals(listOf(0L, 900_000L, 300_000L, 0L, 0L), w.zoneMs)
+        // Kilometer 3: 500 m van het eerste stuk (180 s) en 500 m van het tweede (150 s).
+        assertEquals(listOf(360_000L, 360_000L, 330_000L), w.splits.map { it.durationMs })
+        assertEquals(listOf(1, 2, 3), w.splits.map { it.km })
+        assertEquals(listOf(0.0, 900.0, 1201.0, 1500.0), w.route.map { it[2] })
+        val hr = w.track!![Measure.HEART]!!
+        assertEquals(150, hr.size)
+        assertEquals(140.0, hr[89]!!, 0.0)
+        assertNull(hr[100])
+        assertEquals(150.0, hr[120]!!, 0.0)
+        assertNull(w.track!![Measure.SPEED]!![0])
+        assertEquals(listOf(a.startEpochMs, b.startEpochMs), w.parts)
+        val back = WorkoutSummary.fromJson(JSONObject(w.toJson().toString()))
+        assertEquals(w.parts, back.parts)
+        assertEquals(w.splits, back.splits)
+        // Het derde stuk kan er ook nog bij.
+        assertEquals(3, JoinRuns.join(w, b.copy(startEpochMs = b.startEpochMs + 600_000)).parts.size)
+    }
+
     @Test
     fun `bijwerken neemt enkel een kloppend bestand van de eigen pagina`() {
         val repo = "https://github.com/x/updates"

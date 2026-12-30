@@ -86,6 +86,7 @@ import nl.corunner.plan.Effort
 import nl.corunner.plan.Vo2
 import nl.corunner.shared.Format
 import nl.corunner.shared.HeartRateZones
+import nl.corunner.shared.JoinRuns
 import nl.corunner.shared.Measure
 import nl.corunner.shared.PaceTrack
 import nl.corunner.shared.RunPace
@@ -271,6 +272,8 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
     // Het horloge bewaart geen hoogte per punt; die komt uit dezelfde hoogtegegevens als de kaart.
     val high by produceState(bare, bare) { value = bare?.let { context.phone.elevation.fill(it) } }
     var wiping by remember { mutableStateOf(false) }
+    var joining by remember { mutableStateOf(false) }
+    val other = remember(trainings, w) { JoinRuns.partner(w, trainings.orEmpty()) }
     Page(w.title, back, actions = {
         bare?.let { r -> IconButton({ share(context, high ?: r) }) { Glyph(R.drawable.ic_share, "Gpx delen") } }
         IconButton({ wiping = true }) { Glyph(R.drawable.ic_delete, "Wissen") }
@@ -280,6 +283,10 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
             if (System.currentTimeMillis() - id < 2 * 86_400_000L) Column(Modifier.fillMaxWidth().padding(bottom = 12.dp).glow(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.primaryContainer).padding(16.dp)) {
                 Text("Goed gedaan!", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 Text("${((w.activeMs + 30_000) / 60_000)} min", style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.Bold)
+            }
+            if (other != null) Column(Modifier.padding(bottom = 12.dp)) {
+                Soft("Om ${Fmt.time(other.startEpochMs)} liep je ook ${Fmt.dist(other.distanceM)}. Hoort dat bij deze loop?")
+                OutlinedButton({ joining = true }, Modifier.padding(top = 6.dp)) { Text("Plak aan elkaar") }
             }
             val pace = remember(w) { PaceTrack.of(w) }
             bare?.let { TrackMap(it.line, pace = pace) }
@@ -316,6 +323,12 @@ fun TrainingScreen(id: Long, back: () -> Unit) {
             }
             Box(Modifier.height(24.dp))
         }
+    }
+    if (joining && other != null) Sure("Aan elkaar plakken?", "Je krijgt één training van ${Fmt.dist(w.distanceM + other.distanceM)}. De pauze ertussen telt niet mee. Je kunt ze daarna niet meer splitsen; op je horloge blijven het er twee.", { joining = false }) {
+        // Het geheel houdt de start van het eerste stuk; stond je op het tweede, dan bestaat dit scherm niet meer.
+        if (other.startEpochMs < id) back()
+        context.phone.scope.launch { context.phone.trainings.join(id, other.startEpochMs); context.phone.refresh() }
+        joining = false
     }
     if (wiping) Sure("Training wissen?", "Ze verdwijnt van je gsm en je server en komt niet terug. Op je horloge blijft ze staan.", { wiping = false }) {
         back()

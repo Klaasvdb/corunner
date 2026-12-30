@@ -1,5 +1,20 @@
 package nl.corunner.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.offset
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.geometry.Size
@@ -338,24 +353,12 @@ private fun FormPage(state: WorkoutState) = Column(
 @Composable
 private fun ControlsPage(state: WorkoutState) {
     val context = LocalContext.current
-    var confirmStop by remember { mutableStateOf(false) }
     val paused = state.status == SessionStatus.PAUSED
     Column(
         Modifier.fillMaxSize().padding(horizontal = 20.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (confirmStop) {
-            Text("Training beëindigen?", textAlign = TextAlign.Center)
-            Button(
-                onClick = { WorkoutService.end(context) },
-                modifier = Modifier.fillMaxWidth(),
-                enabled = state.status != SessionStatus.ENDING,
-                colors = ButtonDefaults.buttonColors(containerColor = BadColor),
-            ) { CenteredLabel("Ja, stoppen") }
-            FilledTonalButton({ confirmStop = false }, Modifier.fillMaxWidth()) { CenteredLabel("Nee, doorgaan") }
-            return@Column
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Button(
                 onClick = { if (paused) WorkoutService.resume(context) else WorkoutService.pause(context) },
@@ -375,13 +378,46 @@ private fun ControlsPage(state: WorkoutState) {
             )
             FilledTonalIconButton({ WorkoutService.setBpm(context, state.bpm + 1) }, Modifier.size(44.dp)) { Text("+", fontSize = 20.sp) }
         }
-        Button(
-            onClick = { confirmStop = true },
-            modifier = Modifier.fillMaxWidth(),
-            colors = ButtonDefaults.buttonColors(containerColor = StopColor, contentColor = Color.White),
-        ) { CenteredLabel("■ Stop") }
+        SlideToStop(state.status == SessionStatus.ENDING) { WorkoutService.end(context) }
     }
 }
+
+/**
+ * Stoppen vraagt een echte veeg van links naar rechts, vanaf de knop. Een regendruppel of een natte mouw stopt je loop dan niet.
+ * Loslaten voor het einde: de knop springt terug.
+ */
+@Composable
+private fun SlideToStop(ending: Boolean, stop: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val buzz = LocalHapticFeedback.current
+    val at = remember { Animatable(0f) }
+    BoxWithConstraints(
+        Modifier.fillMaxWidth().height(SLIDE).clip(CircleShape).background(StopColor).semantics(mergeDescendants = true) {
+            // Voor wie met een schermlezer werkt: die kan niet schuiven.
+            if (!ending) onClick("Stop de training") { stop(); true }
+        },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val end = with(LocalDensity.current) { (maxWidth - SLIDE).toPx() }.coerceAtLeast(1f)
+        val far = at.value >= end * 0.92f
+        LaunchedEffect(far) { if (far) buzz.performHapticFeedback(HapticFeedbackType.LongPress) }
+        Text(
+            if (ending) "Stoppen…" else if (far) "Laat los" else "Schuif om te stoppen",
+            Modifier.fillMaxWidth().padding(start = if (far || ending) 0.dp else SLIDE, end = if (far) SLIDE else 10.dp), color = Color.White, textAlign = TextAlign.Center,
+            maxLines = 1, style = MaterialTheme.typography.labelMedium,
+        )
+        if (!ending) Box(
+            Modifier.offset { IntOffset(at.value.roundToInt(), 0) }.size(SLIDE).padding(4.dp).clip(CircleShape).background(Color.White).draggable(
+                rememberDraggableState { d -> scope.launch { at.snapTo((at.value + d).coerceIn(0f, end)) } },
+                Orientation.Horizontal,
+                onDragStopped = { if (at.value >= end * 0.92f) stop() else at.animateTo(0f) },
+            ),
+            contentAlignment = Alignment.Center,
+        ) { Text("■", color = StopColor, fontSize = 16.sp) }
+    }
+}
+
+private val SLIDE = 48.dp
 
 /** Zuinig scherm als het horloge in ruststand gaat: zwart, zonder seconden. */
 @Composable
