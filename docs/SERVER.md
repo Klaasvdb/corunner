@@ -12,7 +12,7 @@ Alleen de gsm praat ermee; het horloge gaat via de gsm.
 
 ## Koppelen
 
-1. Gsm: **Horloge**, **Koppel met je server**. Je krijgt een code van zes tekens, tien minuten geldig.
+1. Gsm: **Instellingen**, **Koppel met je server**. Je krijgt een code van zes tekens, tien minuten geldig.
 2. Open sport.klanke.be, log in met Authelia en vul de code in.
 3. De gsm krijgt een eigen sleutel. De server bewaart daar enkel een vingerafdruk van.
 

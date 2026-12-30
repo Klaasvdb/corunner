@@ -406,14 +406,14 @@ private fun Zones(ms: List<Long>) = Column(verticalArrangement = Arrangement.spa
     }
 }
 
-// --- Horloge --------------------------------------------------------------------------------------------------------
+// --- Instellingen --------------------------------------------------------------------------------------------------------
 
 private const val RELEASES = "https://github.com/Klaasvdb/corunner/releases"
 
 private class Watch(val name: String?, val ready: Boolean)
 
 @Composable
-fun WatchScreen(alerts: () -> Unit, sync: () -> Unit) {
+fun SettingsScreen(alerts: () -> Unit, sync: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val open = LocalUriHandler.current
@@ -428,7 +428,7 @@ fun WatchScreen(alerts: () -> Unit, sync: () -> Unit) {
     }
     var used by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(turn) { used = context.phone.maps.usage().second }
-    Page("Horloge") { p ->
+    Page("Instellingen") { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(16.dp)) {
             val w = watch
             Text(if (w == null) "Horloge zoeken…" else w.name ?: "Geen horloge verbonden", style = MaterialTheme.typography.titleLarge)

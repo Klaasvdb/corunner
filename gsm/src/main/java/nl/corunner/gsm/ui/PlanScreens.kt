@@ -128,7 +128,7 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, t
     var stopping by remember { mutableStateOf(false) }
     val both = rememberData()
     val today = LocalDate.now()
-    Page("Schema", actions = { if (both?.first?.plan != null) TextButton(settings) { Text("Instellingen") } }) { p ->
+    Page("Schema", actions = { if (both?.first?.plan != null) TextButton(settings) { Text("Aanpassen") } }) { p ->
         if (both == null) return@Page
         val (data, runs) = both
         val plan = data.plan
@@ -611,10 +611,10 @@ private fun DateButton(date: LocalDate?, empty: String, modifier: Modifier, set:
 @Composable
 fun PlanSettingsScreen(back: () -> Unit, alerts: () -> Unit) {
     val context = LocalContext.current
-    val data = rememberData()?.first ?: return Page("Instellingen", back) { }
+    val data = rememberData()?.first ?: return Page("Schema aanpassen", back) { }
     val starts by context.phone.plans.starts.collectAsState()
     fun change(edit: (PlanData) -> PlanData) = context.phone.scope.launch { context.phone.change(edit) }
-    Page("Instellingen", back) { p ->
+    Page("Schema aanpassen", back) { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
             Title("Meldingen")
             Soft("Herinneringen en alles wat je horloge tijdens het lopen zegt.")

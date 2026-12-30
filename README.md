@@ -19,7 +19,7 @@ tools/horloge.sh installeer                             # op het horloge zetten
 ```
 
 De gsm-APK (`/mnt/user/appdata/corunner/apks/gsm-….apk`) open je op de gsm zelf.
-Uitgebrachte versies staan ook bij de [releases](https://github.com/Klaasvdb/corunner/releases); in de gsm-app brengt **Horloge**, **Corunner bijwerken** je erheen. Het horloge werkt zichzelf bij: **Instellingen**, onderaan **Zoek een nieuwe versie**.
+Uitgebrachte versies staan ook bij de [releases](https://github.com/Klaasvdb/corunner/releases); in de gsm-app brengt **Instellingen**, **Corunner bijwerken** je erheen. Het horloge werkt zichzelf bij: op het horloge **Instellingen**, onderaan **Zoek een nieuwe versie**.
 
 De eerste keer, van 0.1 naar 0.2, is het `tools/horloge.sh vervang`: de oude app heeft een andere sleutel.
 Het script maakt eerst een kopie van je trainingen en instellingen en zet die daarna terug.

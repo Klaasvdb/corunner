@@ -132,7 +132,7 @@ fun SettingsScreen(settings: AppSettings, repo: SettingsRepository, onEdit: (Edi
 
     ListScreen {
         header("Instellingen")
-        item { Text("Meldingen en stem stel je in op je gsm, bij Horloge.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
+        item { Text("Meldingen en stem stel je in op je gsm, bij Instellingen.", Modifier.fillMaxWidth(), color = Quiet, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall) }
         item { Toggle("Auto-pauze", settings.autoPause, "Pauzeert als je stilstaat") { on -> change { it.copy(autoPause = on) } } }
         header("Hartslag")
         item { WideButton("Max. hartslag", "${settings.maxHr} bpm") { onEdit(EditKey.MAX_HR) } }
