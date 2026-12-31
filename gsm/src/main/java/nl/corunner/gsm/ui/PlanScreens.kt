@@ -180,6 +180,20 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, e
                     }
                 }
             }
+            fun exercisesToday() {
+                if (routine.open(today)) item {
+                    Card(exercises, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Vandaag", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                            Text("Je oefeningen", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                            Soft(routine.list.joinToString(" · ") { it.name })
+                        }
+                    }
+                }
+            }
+            // Wat vandaag moet, staat bovenaan; loop je vandaag ook, dan komt dat eerst.
+            val first = coach.next?.date == today
+            if (!first) exercisesToday()
             coach.next?.let { s ->
                 item {
                     val here = data.loops[s.id]
@@ -196,15 +210,7 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, e
                     }
                 }
             }
-            if (routine.open(today)) item {
-                Card(exercises, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text("Vandaag", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
-                        Text("Je oefeningen", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
-                        Soft(routine.list.joinToString(" · ") { it.name })
-                    }
-                }
-            }
+            if (first) exercisesToday()
             val weeks = plan.sessions.groupBy { it.date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }.toSortedMap()
             weeks.forEach { (monday, list) ->
                 item(key = "$monday") {
