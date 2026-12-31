@@ -69,6 +69,15 @@ Er verandert niets zonder goedkeuring. In deze volgorde:
 5. **Drie keer licht**: iets sneller en iets meer.
 6. **Ander niveau** gemeten dan waarmee het schema gemaakt is: tempo's bijstellen.
 
+## Oefeningen
+
+Naast het lopen kun je eigen oefeningen in je schema zetten, bijvoorbeeld van je kinesist: **Schema → Aanpassen → Oefeningen**.
+
+- Per oefening: hoeveel, waar je op let en hoe je ze later zwaarder maakt.
+- Je kiest zelf de dagen. De app stelt er twee voor: liefst geen loopdag en niet de dag voor een snelle of lange loop (`Routine.suggest`).
+- Ze staan tussen je lopen in de week, met dezelfde herinneringen. Doe je ze op een andere dag, dan telt dat voor die week.
+- Ze staan los van het loopschema: een nieuw schema wist ze niet. Ze synchroniseren als eigen stuk (`oefeningen`).
+
 ## Lussen
 
 Een lus zoeken gebeurt op verzoek, vanuit een training. De afstand staat dan klaar.
@@ -86,4 +95,4 @@ De gsm zet twee weken trainingen klaar (`/schema`, Data Layer) en stuurt gekozen
 
 ## Privacy
 
-Schema, oordelen en vertrekpunten blijven op de gsm, tenzij je synchroniseren aanzet ([SERVER.md](SERVER.md)). Vertrekpunten gaan nooit mee, ook niet in de Google-back-up; bewaarde routes wel. Open-Meteo krijgt je plaats afgerond op ongeveer 10 km. Overpass en de kaartdienst zien het gebied waarin je zoekt.
+Schema, oefeningen, oordelen en vertrekpunten blijven op de gsm, tenzij je synchroniseren aanzet ([SERVER.md](SERVER.md)). Vertrekpunten gaan nooit mee, ook niet in de Google-back-up; bewaarde routes wel. Open-Meteo krijgt je plaats afgerond op ongeveer 10 km. Overpass en de kaartdienst zien het gebied waarin je zoekt.

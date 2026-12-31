@@ -6,6 +6,7 @@ import nl.corunner.plan.Alerts
 import nl.corunner.plan.ClimbGoal
 import nl.corunner.plan.Coach
 import nl.corunner.plan.Course
+import nl.corunner.plan.Exercise
 import nl.corunner.plan.Familiar
 import nl.corunner.plan.Hills
 import nl.corunner.plan.Kind
@@ -13,6 +14,7 @@ import nl.corunner.plan.Level
 import nl.corunner.plan.Plan
 import nl.corunner.plan.Planner
 import nl.corunner.plan.Race
+import nl.corunner.plan.Routine
 import nl.corunner.plan.Session
 import nl.corunner.plan.Setup
 import nl.corunner.plan.Vdot
@@ -352,6 +354,35 @@ class PlanTest {
         val s = Session("a", LocalDate.of(2027, 1, 4), Kind.EASY, 6000, 2400)
         assertFalse(s.counts(47_000, 110.0))
         assertTrue(s.counts(1_500_000, 3500.0))
+    }
+
+    @Test
+    fun `oefeningen staan op hun vaste dagen, en een andere dag telt ook`() {
+        val r = Routine(setOf(THURSDAY, SUNDAY), listOf(Exercise("Squat", "3 × 12", "Traag zakken", "Meer gewicht")), "Stop bij pijn")
+        val thu = monday.plusDays(3)
+        val sun = monday.plusDays(6)
+        assertEquals(listOf(thu, sun), r.week(monday, monday))
+        assertTrue(r.open(thu))
+        assertFalse(r.open(monday))
+        assertFalse(r.toggle(thu).open(thu))
+        assertEquals(listOf(thu, sun), r.toggle(thu).week(monday, sun))
+        // Dinsdag gedaan in plaats van donderdag: zondag blijft over.
+        val tue = r.toggle(monday.plusDays(1))
+        assertEquals(listOf(monday.plusDays(1), sun), tue.week(monday, monday))
+        assertFalse(tue.open(thu))
+        assertTrue(tue.open(sun))
+        // Voorbij en niet gedaan: geen verwijt in de lijst. Zonder oefeningen staat er niets.
+        assertEquals(listOf(sun), r.week(monday, monday.plusDays(4)))
+        assertEquals(emptyList<LocalDate>(), Routine(setOf(MONDAY)).week(monday, monday))
+        assertEquals(tue, Routine.fromJson(JSONObject(tue.toJson().toString())))
+    }
+
+    @Test
+    fun `de voorgestelde dagen passen bij je loopweek`() {
+        fun s(d: DayOfWeek, k: Kind) = Session("$d", monday.plusDays(d.value - 1L), k, 5000, 1800)
+        assertEquals(setOf(THURSDAY, SUNDAY), Routine.suggest(listOf(s(MONDAY, Kind.EASY), s(WEDNESDAY, Kind.INTERVAL), s(SATURDAY, Kind.LONG))))
+        assertEquals(2, Routine.suggest(emptyList()).size)
+        assertEquals(2, Routine.suggest(DayOfWeek.entries.map { s(it, Kind.EASY) }).size)
     }
 
     @Test

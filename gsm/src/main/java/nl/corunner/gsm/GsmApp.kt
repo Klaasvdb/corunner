@@ -24,6 +24,7 @@ import nl.corunner.gsm.ui.OfflineMaps
 import nl.corunner.link.RunLink
 import nl.corunner.link.Updater
 import nl.corunner.plan.Coach
+import nl.corunner.plan.Routine
 import nl.corunner.plan.WatchPlan
 import org.maplibre.android.MapLibre
 import java.time.LocalDate
@@ -35,6 +36,7 @@ class GsmApp : Application() {
     val routes by lazy { RouteStore(this) }
     val trainings by lazy { TrainingStore(this) }
     val plans by lazy { PlanStore(this) }
+    val routine by lazy { RoutineStore(this) }
     val maps by lazy { MapStore(this) }
     val areas by lazy { AreaStore(this, maps) }
     val elevation by lazy { Elevation(maps) }
@@ -60,10 +62,17 @@ class GsmApp : Application() {
         refresh()
     }
 
+    /** Bewaart een wijziging aan je oefeningen en zet de herinneringen juist. */
+    suspend fun changeRoutine(edit: (Routine) -> Routine) {
+        routine.update(edit)
+        Reminders.schedule(this, plans.load(), routine.load().list.isNotEmpty())
+        sync.soon()
+    }
+
     /** Zet de trainingen van deze en volgende week klaar voor het horloge, met je lussen en meldingen. Zonder schema gaat er een lege lijst. */
     suspend fun refresh() {
         val d = plans.load()
-        Reminders.schedule(this, d)
+        Reminders.schedule(this, d, routine.load().list.isNotEmpty())
         val today = LocalDate.now()
         val coach = d.plan?.let { Coach(it, trainings.load(), d.verdicts, today) }
         val monday = today.minusDays(today.dayOfWeek.value - 1L)

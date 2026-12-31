@@ -38,6 +38,7 @@ import nl.corunner.gsm.ui.SyncScreen
 import nl.corunner.gsm.ui.Glyph
 import nl.corunner.gsm.ui.CorunnerTheme
 import nl.corunner.gsm.ui.EvolutionScreen
+import nl.corunner.gsm.ui.ExercisesScreen
 import nl.corunner.gsm.ui.TrendScreen
 import nl.corunner.plan.Trend
 import nl.corunner.gsm.ui.PlanScreen
@@ -84,6 +85,9 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val SESSION = "sessie"
+
+        /** In plaats van een training: je oefeningen. */
+        const val EXERCISES = "oefeningen"
     }
 }
 
@@ -129,7 +133,7 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
     LaunchedEffect(Unit) {
         session.filterNotNull().collect {
             session.value = null
-            nav.navigate("sessie/$it") { launchSingleTop = true }
+            nav.navigate(if (it == MainActivity.EXERCISES) "schema/oefeningen" else "sessie/$it") { launchSingleTop = true }
         }
     }
     val at by nav.currentBackStackEntryAsState()
@@ -158,9 +162,10 @@ private fun Frame(incoming: MutableStateFlow<Uri?>, session: MutableStateFlow<St
     ) { p ->
         CompositionLocalProvider(LocalSettings provides { nav.navigate("instellingen") { launchSingleTop = true } }) { NavHost(nav, "kaart", Modifier.fillMaxSize().padding(p)) {
             composable("kaart") { DiscoverScreen({ nav.navigate("route/$it") }, { nav.navigate("sessie/$it") { launchSingleTop = true } }) }
-            composable("schema") { PlanScreen({ nav.navigate("sessie/$it") }, { nav.navigate("schema/maken") }, { nav.navigate("schema/instellingen") }) { nav.popBackStack("kaart", false) } }
+            composable("schema") { PlanScreen({ nav.navigate("sessie/$it") }, { nav.navigate("schema/maken") }, { nav.navigate("schema/instellingen") }, { nav.navigate("schema/oefeningen") }) { nav.popBackStack("kaart", false) } }
+            composable("schema/oefeningen") { ExercisesScreen { nav.popBackStack() } }
             composable("schema/maken") { PlanSetupScreen { nav.popBackStack("schema", false) } }
-            composable("schema/instellingen") { PlanSettingsScreen({ nav.popBackStack() }) { nav.navigate("instellingen/meldingen") } }
+            composable("schema/instellingen") { PlanSettingsScreen({ nav.popBackStack() }, { nav.navigate("schema/oefeningen") }) { nav.navigate("instellingen/meldingen") } }
             composable("sessie/{id}") { e ->
                 SessionScreen(e.arguments?.getString("id").orEmpty(), { nav.popBackStack() }, { nav.navigate("route/$it") }, { nav.navigate("training/$it") }) { nav.popBackStack("kaart", false) }
             }

@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 DATA = os.environ.get("SPORT_DATA", "/data")
 HIER = os.path.dirname(os.path.abspath(__file__))
-SOORTEN = {"schema", "training", "route"}
+SOORTEN = {"schema", "training", "route", "oefeningen"}
 CODETEKENS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"  # geen 0/O en 1/I/L
 GELDIG = 600
 MAX_IN = 12_000_000

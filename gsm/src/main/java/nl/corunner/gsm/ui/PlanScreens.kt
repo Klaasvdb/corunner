@@ -79,6 +79,7 @@ import nl.corunner.plan.Level
 import nl.corunner.plan.Plan
 import nl.corunner.plan.Planner
 import nl.corunner.plan.Race
+import nl.corunner.plan.Routine
 import nl.corunner.plan.Session
 import nl.corunner.plan.Setup
 import nl.corunner.plan.Vdot
@@ -122,11 +123,12 @@ private fun rememberData(): Pair<PlanData, List<WorkoutSummary>>? {
 // --- Overzicht ------------------------------------------------------------------------------------------------------
 
 @Composable
-fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, toMap: () -> Unit) {
+fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, exercises: () -> Unit, toMap: () -> Unit) {
     val context = LocalContext.current
     LaunchedEffect(Unit) { context.phone.askTrainings() }
     var stopping by remember { mutableStateOf(false) }
     val both = rememberData()
+    val routine = rememberRoutine() ?: Routine()
     val today = LocalDate.now()
     Page("Schema", actions = { if (both?.first?.plan != null) TextButton(settings) { Text("Aanpassen") } }) { p ->
         if (both == null) return@Page
@@ -137,6 +139,7 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, t
                 Text("Train naar je doel toe", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
                 Text("Kies een wedstrijd, of werk gewoon aan je conditie. Corunner maakt een schema op maat van je trainingen, zet elke training klaar op je horloge en zoekt er lussen bij.")
                 GlowButton("Maak een schema", onClick = make)
+                OutlinedButton(exercises, Modifier.fillMaxWidth()) { Text(if (routine.open(today)) "Vandaag: je oefeningen" else "Oefeningen") }
             }
             return@Page
         }
@@ -193,6 +196,15 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, t
                     }
                 }
             }
+            if (routine.open(today)) item {
+                Card(exercises, Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(MaterialTheme.colorScheme.primaryContainer)) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text("Vandaag", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                        Text("Je oefeningen", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                        Soft(routine.list.joinToString(" · ") { it.name })
+                    }
+                }
+            }
             val weeks = plan.sessions.groupBy { it.date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)) }.toSortedMap()
             weeks.forEach { (monday, list) ->
                 item(key = "$monday") {
@@ -202,7 +214,11 @@ fun PlanScreen(open: (String) -> Unit, make: () -> Unit, settings: () -> Unit, t
                         Soft(Fmt.hours(list.sumOf { it.durationSec } * 1000L))
                     }
                 }
-                items(list, { "s" + it.id }) { s -> Line(s, coach, today, data.loops[s.id] != null) { open(s.id) } }
+                val extra = routine.week(monday, today)
+                (list.map { it.date } + extra).distinct().sorted().forEach { d ->
+                    items(list.filter { it.date == d }, { "s" + it.id }) { s -> Line(s, coach, today, data.loops[s.id] != null) { open(s.id) } }
+                    if (d in extra) item(key = "o$d") { RoutineLine(routine, d, today, exercises) }
+                }
             }
             item {
                 Row(Modifier.padding(top = 16.dp), Arrangement.spacedBy(8.dp)) {
@@ -271,6 +287,22 @@ private fun Line(s: Session, coach: Coach, today: LocalDate, loop: Boolean, open
         Soft(state)
     }
     Soft("${s.date.dayOfMonth}/${s.date.monthValue}")
+}
+
+@Composable
+private fun RoutineLine(r: Routine, d: LocalDate, today: LocalDate, open: () -> Unit) = Row(
+    Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+) {
+    val done = d in r.done
+    val c = MaterialTheme.colorScheme
+    Box(Modifier.size(42.dp).clip(RoundedCornerShape(12.dp)).background(if (done) c.primary else c.surfaceContainerHigh), Alignment.Center) {
+        Text(DAY_NAMES[d.dayOfWeek.value - 1].lowercase(), color = if (done) c.onPrimary else c.onSurface, fontWeight = FontWeight.SemiBold)
+    }
+    Column(Modifier.weight(1f)) {
+        Text("Oefeningen", fontWeight = FontWeight.SemiBold)
+        Soft(if (done) "Gedaan" else if (d == today) "vandaag" else if (r.list.size == 1) r.list[0].name else "${r.list.size} oefeningen")
+    }
+    Soft("${d.dayOfMonth}/${d.monthValue}")
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -574,7 +606,7 @@ private fun Field(label: String, value: String, modifier: Modifier, hint: String
 
 /** Zeven gelijke knoppen op een regel; met de marges van gewone chips past zondag er niet bij. */
 @Composable
-private fun Days(on: Set<DayOfWeek>, toggle: (DayOfWeek) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(4.dp)) {
+internal fun Days(on: Set<DayOfWeek>, toggle: (DayOfWeek) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), Arrangement.spacedBy(4.dp)) {
     DayOfWeek.entries.forEach { d ->
         val chosen = d in on
         Box(
@@ -609,13 +641,16 @@ private fun DateButton(date: LocalDate?, empty: String, modifier: Modifier, set:
 // --- Instellingen ---------------------------------------------------------------------------------------------------
 
 @Composable
-fun PlanSettingsScreen(back: () -> Unit, alerts: () -> Unit) {
+fun PlanSettingsScreen(back: () -> Unit, exercises: () -> Unit, alerts: () -> Unit) {
     val context = LocalContext.current
     val data = rememberData()?.first ?: return Page("Schema aanpassen", back) { }
     val starts by context.phone.plans.starts.collectAsState()
     fun change(edit: (PlanData) -> PlanData) = context.phone.scope.launch { context.phone.change(edit) }
     Page("Schema aanpassen", back) { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
+            Title("Oefeningen")
+            Soft("Bijvoorbeeld van je kinesist, op vaste dagen naast het lopen.")
+            OutlinedButton(exercises, Modifier.padding(top = 6.dp)) { Text("Stel je oefeningen in") }
             Title("Meldingen")
             Soft("Herinneringen en alles wat je horloge tijdens het lopen zegt.")
             OutlinedButton(alerts, Modifier.padding(top = 6.dp)) { Text("Stel meldingen in") }

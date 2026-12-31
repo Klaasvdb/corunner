@@ -1,11 +1,11 @@
 # Synchroniseren met sport.klanke.be
 
-`server/` is een klein programma (Python, SQLite, geen pakketten). Het bewaart je trainingen, routes en schema en toont een overzicht.
+`server/` is een klein programma (Python, SQLite, geen pakketten). Het bewaart je trainingen, routes, schema en oefeningen en toont een overzicht.
 Alleen de gsm praat ermee; het horloge gaat via de gsm.
 
 | | |
 |---|---|
-| Wat gaat mee | trainingen, bewaarde routes, schema met oordelen |
+| Wat gaat mee | trainingen, bewaarde routes, schema met oordelen, oefeningen |
 | Wat niet | vertrekpunten zoals *Thuis* |
 | Wanneer | na een wijziging en bij het openen van de app, zodra er internet is |
 | Twee keer gewijzigd | de laatste wijziging telt; wissen gaat ook mee |

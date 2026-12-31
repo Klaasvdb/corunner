@@ -52,7 +52,8 @@ class Test(unittest.TestCase):
         self.assertEqual(self.sync(a, r["versie"], t, s)[1], r)  # nog eens hetzelfde verandert niets
         d = self.sync(b, 0)[1]
         self.assertEqual({x["id"]: x["data"] for x in d["stukken"]}, {"1": t["data"], "schema": {"v": 1}})
-        self.assertEqual(self.sync(vreemd, 0)[1]["stukken"], [])
+        self.assertEqual(self.sync(vreemd, 0, {"soort": "oefeningen", "id": "oefeningen", "gewijzigd": nu, "data": {"lijst": []}})[0], 200)
+        self.assertEqual([x["soort"] for x in self.sync(vreemd, 0)[1]["stukken"]], ["oefeningen"])  # en enkel het eigen
         # Wat ouder is, verliest; de nieuwere versie komt terug.
         old = self.sync(b, 0, {**s, "gewijzigd": nu - 5000, "data": {"v": 0}})[1]
         self.assertIn({"v": 1}, [x["data"] for x in old["stukken"]])

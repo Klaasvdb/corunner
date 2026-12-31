@@ -15,6 +15,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import nl.corunner.plan.Routine
 import nl.corunner.shared.WorkoutSummary
 import org.json.JSONArray
 import org.json.JSONObject
@@ -25,12 +26,16 @@ import java.net.URL
 import java.security.MessageDigest
 
 /** Hoe het met de synchronisatie staat. [sent] onthoudt per stuk wat de server al heeft. */
-data class SyncState(val key: String? = null, val who: String = "", val version: Long = 0, val sent: Map<String, String> = emptyMap(), val okAt: Long = 0, val problem: String? = null) {
-    fun toJson(): JSONObject = JSONObject().put("sleutel", key ?: JSONObject.NULL).put("wie", who).put("versie", version).put("verstuurd", JSONObject(sent as Map<*, *>)).put("gelukt", okAt)
+data class SyncState(val key: String? = null, val who: String = "", val version: Long = 0, val kinds: Int = KINDS, val sent: Map<String, String> = emptyMap(), val okAt: Long = 0, val problem: String? = null) {
+    fun toJson(): JSONObject = JSONObject().put("sleutel", key ?: JSONObject.NULL).put("wie", who).put("versie", version).put("soorten", kinds).put("verstuurd", JSONObject(sent as Map<*, *>)).put("gelukt", okAt)
 
     companion object {
+        /** Schema, trainingen, routes en (sinds 0.6.2) oefeningen. */
+        private const val KINDS = 4
+
+        /** Een oudere app sloeg over wat ze nog niet kende. Daarom halen we na zo'n update alles nog eens op. */
         fun fromJson(o: JSONObject) = o.getJSONObject("verstuurd").let { v ->
-            SyncState(if (o.isNull("sleutel")) null else o.getString("sleutel"), o.getString("wie"), o.getLong("versie"), v.keys().asSequence().associateWith { v.getString(it) }, o.getLong("gelukt"))
+            SyncState(if (o.isNull("sleutel")) null else o.getString("sleutel"), o.getString("wie"), if (o.optInt("soorten", 3) < KINDS) 0 else o.getLong("versie"), KINDS, v.keys().asSequence().associateWith { v.getString(it) }, o.getLong("gelukt"))
         }
     }
 }
@@ -149,7 +154,7 @@ class Sync(private val phone: GsmApp) {
 
     /** Alles wat hier staat en mee mag. */
     private suspend fun pieces(): Map<String, Piece> = withContext(Dispatchers.IO) {
-        val keys = listOf(PLAN) + phone.trainings.known().map { "training/$it" } + phone.routes.load().map { "route/${it.id}" }
+        val keys = listOf(PLAN, ROUTINE) + phone.trainings.known().map { "training/$it" } + phone.routes.load().map { "route/${it.id}" }
         keys.mapNotNull { k -> piece(k)?.let { k to it } }.toMap()
     }
 
@@ -157,6 +162,7 @@ class Sync(private val phone: GsmApp) {
         val id = k.substringAfter('/')
         when (k.substringBefore('/')) {
             "schema" -> phone.plans.load().takeIf { it.plan != null || it.verdicts.isNotEmpty() }?.let { Piece(it.toJson(), File(phone.filesDir, "schema.json").lastModified()) }
+            "oefeningen" -> phone.routine.load().takeIf { phone.routine.file.exists() }?.let { Piece(it.toJson(), phone.routine.file.lastModified()) }
             "training" -> phone.trainings.load().firstOrNull { "${it.startEpochMs}" == id }?.let { Piece(it.toJson(), File(phone.filesDir, "trainingen/$id.json").lastModified()) }
                 ?: if (id.toLongOrNull() in phone.trainings.wiped()) Piece(null, System.currentTimeMillis()) else null
             "route" -> phone.routes.get(id)?.let { Piece(RouteStore.write(it), File(phone.filesDir, "routes/$id.json").lastModified()) }
@@ -179,6 +185,12 @@ class Sync(private val phone: GsmApp) {
                 if (gone) return
                 val d = PlanData.fromJson(o.getJSONObject("data"))
                 phone.plans.update { d }
+                phone.scope.launch { attempt { phone.refresh() } }
+            }
+            "oefeningen" -> {
+                if (gone) return
+                val r = Routine.fromJson(o.getJSONObject("data"))
+                phone.routine.update { r }
                 phone.scope.launch { attempt { phone.refresh() } }
             }
             else -> return
@@ -221,5 +233,6 @@ class Sync(private val phone: GsmApp) {
         const val SERVER = BuildConfig.SERVER
         private const val GONE = "weg"
         private const val PLAN = "schema/schema"
+        private const val ROUTINE = "oefeningen/oefeningen"
     }
 }
