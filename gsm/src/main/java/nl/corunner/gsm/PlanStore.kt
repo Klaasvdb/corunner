@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import nl.corunner.plan.Air
 import nl.corunner.plan.Alerts
 import nl.corunner.plan.Plan
 import nl.corunner.plan.Verdict
@@ -103,22 +104,28 @@ class PlanStore(context: Context) {
     }
 }
 
-/** Het weer voor een dag; null zonder internet of als de dag te ver weg is. Een uur lang dezelfde voorspelling. */
+/** Weer en lucht voor een dag; null zonder internet of als de dag te ver weg is. Een uur lang dezelfde voorspelling. */
 object Forecast {
-    private var url = ""
-    private var at = 0L
-    private var last: JSONObject? = null
-    private val lock = Mutex()
+    private class Source {
+        private var url = ""
+        private var at = 0L
+        private var last: JSONObject? = null
+        private val lock = Mutex()
 
-    suspend fun on(date: LocalDate, lat: Double, lon: Double): Weather? = lock.withLock {
-        attempt {
-            val want = Weather.url(lat, lon)
+        suspend fun get(want: String): JSONObject? = lock.withLock {
             if (want != url || last == null || System.currentTimeMillis() - at > 3_600_000) {
-                last = withContext(Dispatchers.IO) { Net.get(null, want, 8000) }?.let { JSONObject(String(it)) } ?: return@attempt null
+                last = withContext(Dispatchers.IO) { Net.get(null, want, 8000) }?.let { JSONObject(String(it)) } ?: return null
                 url = want
                 at = System.currentTimeMillis()
             }
-            last?.let { Weather.read(it, date) }
-        }.getOrNull()
+            last
+        }
     }
+
+    private val weather = Source()
+    private val air = Source()
+
+    suspend fun on(date: LocalDate, lat: Double, lon: Double): Weather? = attempt { weather.get(Weather.url(lat, lon))?.let { Weather.read(it, date) } }.getOrNull()
+
+    suspend fun air(date: LocalDate, lat: Double, lon: Double): Air? = attempt { air.get(Air.url(lat, lon))?.let { Air.read(it, date) } }.getOrNull()
 }

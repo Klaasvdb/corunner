@@ -117,6 +117,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import nl.corunner.plan.Traffic
 
 private typealias Spot = Pair<Double, Double>
 
@@ -814,6 +815,7 @@ private fun Results(model: DiscoverModel, more: Boolean, toggle: () -> Unit, kee
         Soft(if (s == 0.0) "Geen steile klimmen" else "${Fmt.dist(s)} steil bergop", Modifier.padding(top = 6.dp))
     }
     if (model.bikeM > 0) Soft("Eerst ongeveer ${Fmt.dist(model.bikeM.toDouble())} fietsen", Modifier.padding(top = 6.dp))
+    Traffic.of(r.mix)?.let { Soft(it.label, Modifier.padding(top = 6.dp)) }
     model.remark?.let { Text(it, Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.error) }
     // Eerst de knoppen, dan pas de details: zo hoef je nooit te scrollen om te bewaren.
     Row(Modifier.fillMaxWidth().padding(top = 12.dp), Arrangement.spacedBy(8.dp)) {

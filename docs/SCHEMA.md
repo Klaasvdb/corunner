@@ -9,7 +9,8 @@ Tab **Schema** op de gsm. De rekenregels staan in `gedeeld/…/plan/` en gebruik
 | `Hills.kt` | Hoeveel hoogtemeters bij een training passen |
 | `Coach.kt` | Koppelt trainingen aan het schema en doet voorstellen |
 | `Familiar.kt` | Waar je de laatste twee maanden liep, voor afwisseling |
-| `Weather.kt` | Leest de voorspelling van Open-Meteo |
+| `Weather.kt` | Leest de weersvoorspelling van Open-Meteo |
+| `Air.kt` | Leest de luchtvoorspelling van Open-Meteo en geeft een lus een verkeerslabel |
 
 ## Waar je begint
 
@@ -76,7 +77,23 @@ Naast het lopen kun je eigen oefeningen in je schema zetten, bijvoorbeeld van je
 - Per oefening: hoeveel, waar je op let en hoe je ze later zwaarder maakt.
 - Je kiest zelf de dagen. De app stelt er twee voor: liefst geen loopdag en niet de dag voor een snelle of lange loop (`Routine.suggest`).
 - Ze staan tussen je lopen in de week, met dezelfde herinneringen. Doe je ze op een andere dag, dan telt dat voor die week.
+- Bij een oefening kan een bewegend figuurtje staan dat ze voordoet. Tik erop om het stil te zetten.
 - Ze staan los van het loopschema: een nieuw schema wist ze niet. Ze synchroniseren als eigen stuk (`oefeningen`).
+
+### Een figuurtje maken
+
+De beweging hoort bij je gegevens, niet bij de app: veld `beeld` van een oefening. `Motion.kt` rekent ze uit, `MotionView.kt` tekent ze. Een kapotte beweging wordt overgeslagen.
+
+| Veld | Wat |
+|---|---|
+| `duur` | seconden per ronde |
+| `beelden` | houdingen, elk met `op` (0 tot 1, wanneer), `heup`, `vl`/`vr` (enkels) en `hl`/`hr` (handen, vanaf de schouder); naar keuze `romp` (graden voorover), `romplengte`, `tl`/`tr` (voet draaien) en `kl`/`kr` (knieën) |
+| `vooruit`, `spiegel` | afstand per ronde; tweede helft met links en rechts verwisseld |
+| `breed`, `gelijk` | van voren gezien; beide benen even donker |
+| `vast` | `l`, `r` of `lr`: die hand blijft op een vaste plek |
+| `gewicht`, `rekker`, `blok`, `lijn`, `kader` | gewicht in een hand, elastiek tussen de bovenbenen, opstapje, paal, en wat in beeld komt |
+
+Maten zijn ongeveer procenten van je lengte, met de grond op 0. Het figuurtje kijkt naar rechts.
 
 ## Lussen
 
@@ -87,7 +104,19 @@ Een lus zoeken gebeurt op verzoek, vanuit een training. De afstand staat dan kla
 - **Vertrek** kies je zelf: *Van thuis*, *Eerst fietsen* (hoogstens 2 tot 8 km, de app zoekt een mooie plek of jij tikt er een aan) of *Andere plek*. Dat geldt ook bij zelf tekenen.
 - Vertrek je niet met de fiets, dan zoekt de app toch even verder. Is er binnen de ingestelde afstand (standaard 5 km) een duidelijk groenere lus, dan vraagt ze of je die wilt zien.
 - De fietsafstand is een schatting: de rechte lijn plus 30%. De weg erheen krijg je van je eigen navigatie-app.
+- Bij elke lus staat hoeveel druk verkeer er in de buurt is: weinig (onder 15% van de lus), af en toe, of veel (vanaf 30%). Dat komt uit de kaart: binnen zo'n 40 m van een grotere weg of 240 m van een snelweg. Het is geen luchtmeting.
 - De lus die je kiest, gaat meteen naar je horloge.
+
+## Weer en lucht
+
+Bij een training van de komende week staan het weer en de luchtkwaliteit tussen 7 en 22 uur. Waarschuwingen komen ook in de herinnering.
+
+- **Lucht**: het woord (goed tot zeer slecht) volgt de Europese luchtindex op het slechtste uur.
+- **Ozon** vanaf 150 µg/m³: loop liever 's ochtends. Vanaf 180, de officiële informatiedrempel, staat er "zeer veel".
+- **Fijn stof** (PM2.5) vanaf 35 µg/m³: kies een ander uur, of verzet je loop.
+- De lucht is maar ongeveer vier dagen vooruit bekend. Is een dag niet volledig bekend, dan staat er "nog niet bekend".
+- De voorspelling geldt voor een vak van ongeveer 11 km, niet voor je straat.
+- Een kaart van de lucht per straat zit bewust niet in de lusmaker. Die mijdt drukke wegen al: in een proef rond Leuven werd een route er maar 1 tot 2% schoner van.
 
 ## Horloge
 
@@ -95,4 +124,4 @@ De gsm zet twee weken trainingen klaar (`/schema`, Data Layer) en stuurt gekozen
 
 ## Privacy
 
-Schema, oefeningen, oordelen en vertrekpunten blijven op de gsm, tenzij je synchroniseren aanzet ([SERVER.md](SERVER.md)). Vertrekpunten gaan nooit mee, ook niet in de Google-back-up; bewaarde routes wel. Open-Meteo krijgt je plaats afgerond op ongeveer 10 km. Overpass en de kaartdienst zien het gebied waarin je zoekt.
+Schema, oefeningen, oordelen en vertrekpunten blijven op de gsm, tenzij je synchroniseren aanzet ([SERVER.md](SERVER.md)). Vertrekpunten gaan nooit mee, ook niet in de Google-back-up; bewaarde routes wel. Open-Meteo (weer en lucht) krijgt je plaats afgerond op ongeveer 10 km. Overpass en de kaartdienst zien het gebied waarin je zoekt.

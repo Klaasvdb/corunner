@@ -30,8 +30,8 @@ data class SyncState(val key: String? = null, val who: String = "", val version:
     fun toJson(): JSONObject = JSONObject().put("sleutel", key ?: JSONObject.NULL).put("wie", who).put("versie", version).put("soorten", kinds).put("verstuurd", JSONObject(sent as Map<*, *>)).put("gelukt", okAt)
 
     companion object {
-        /** Schema, trainingen, routes en (sinds 0.6.2) oefeningen. */
-        private const val KINDS = 4
+        /** Schema, trainingen, routes, (sinds 0.6.2) oefeningen en (sinds 0.6.3) hun figuurtjes. */
+        private const val KINDS = 5
 
         /** Een oudere app sloeg over wat ze nog niet kende. Daarom halen we na zo'n update alles nog eens op. */
         fun fromJson(o: JSONObject) = o.getJSONObject("verstuurd").let { v ->

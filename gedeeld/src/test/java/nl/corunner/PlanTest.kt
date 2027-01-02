@@ -1,7 +1,9 @@
 package nl.corunner
 
 import app.haaik.core.Line
+import app.haaik.core.Mix
 import nl.corunner.plan.Aim
+import nl.corunner.plan.Air
 import nl.corunner.plan.Alerts
 import nl.corunner.plan.ClimbGoal
 import nl.corunner.plan.Coach
@@ -11,12 +13,15 @@ import nl.corunner.plan.Familiar
 import nl.corunner.plan.Hills
 import nl.corunner.plan.Kind
 import nl.corunner.plan.Level
+import nl.corunner.plan.Motion
 import nl.corunner.plan.Plan
 import nl.corunner.plan.Planner
+import nl.corunner.plan.Pt
 import nl.corunner.plan.Race
 import nl.corunner.plan.Routine
 import nl.corunner.plan.Session
 import nl.corunner.plan.Setup
+import nl.corunner.plan.Traffic
 import nl.corunner.plan.Vdot
 import nl.corunner.plan.Verdict
 import nl.corunner.plan.WatchPlan
@@ -347,6 +352,74 @@ class PlanTest {
         assertEquals(listOf("Kans op onweer tussen 18 en 19 uur. Loop dan niet buiten", "Hitte tussen 13 en 17 uur. Loop vroeg of laat, trager, en drink genoeg"), w.warnings)
         assertNull(Weather.read(o, monday.plusDays(1)))
         assertTrue(Weather.url(50.8796, 4.7009).contains("latitude=50.9&longitude=4.7"))
+    }
+
+    /** Zwaaien met de armen, en stappen van 40 waarbij elke voet een halve ronde blijft staan. */
+    private val wave = """{"duur":2,"beelden":[{"op":0,"heup":[0,53],"vl":[0,5],"vr":[0,5],"hl":[2,-30],"hr":[2,-30]},{"op":0.5,"heup":[0,45],"vl":[0,5],"vr":[0,5],"hl":[25,5],"hr":[25,5]}]}"""
+    private val steps = """{"duur":1.5,"vooruit":80,"spiegel":true,"beelden":[{"op":0,"heup":[0,47],"vl":[20,5],"vr":[-20,5],"hl":[0,-30],"hr":[5,-28]},{"op":0.5,"heup":[20,50],"vl":[20,5],"vr":[20,15],"hl":[2,-30],"hr":[2,-30]}]}"""
+
+    @Test
+    fun figuurtjeBeweegtZonderSprongen() {
+        for (m in listOf(Motion.of(wave)!!, Motion.of(steps)!!)) for (i in 0 until 400) {
+            val a = m.at(i / 400.0)
+            val b = m.at((i + 1) / 400.0)
+            val jump = Pt(if (i == 399) m.ahead else 0.0, 0.0)
+            for ((l, n) in listOf(a.left to b.left, a.right to b.right)) {
+                assertEquals(Motion.THIGH, (l.knee - l.hip).length, 0.02)
+                assertEquals(Motion.SHIN, (l.ankle - l.knee).length, 0.02)
+                assertEquals(Motion.UPPER, (l.elbow - l.shoulder).length, 0.02)
+                assertEquals(Motion.FORE, (l.hand - l.elbow).length, 0.02)
+                assertTrue("$i", (n.ankle + jump - l.ankle).length < 1.5 && (n.hand + jump - l.hand).length < 1.5)
+            }
+        }
+        // Een voet op de grond glijdt niet weg, en na een halve ronde wisselen links en rechts.
+        val m = Motion.of(steps)!!
+        for (i in 0..10) assertEquals(20.0, m.at(i / 40.0).left.ankle.x, 1e-6)
+        assertEquals(m.at(0.1).left.knee.x + 40, m.at(0.6).right.knee.x, 1e-6)
+    }
+
+    @Test
+    fun figuurtjeBlijftBijDeOefening() {
+        val e = Exercise.fromJson(JSONObject(Exercise("Zwaaien", motion = wave).toJson().toString()))
+        assertNotNull(Motion.of(e.motion))
+        assertEquals(e, Exercise.fromJson(JSONObject(e.toJson().toString())))
+        assertFalse(Exercise("Zwaaien").toJson().has("beeld"))
+        // Onzin mag de app niet laten vastlopen.
+        for (bad in listOf(null, "", "{}", "[]", wave.replace("0.5", "0"), wave.replace("\"duur\":2", "\"duur\":0"), wave.replace("[0,45]", "[0]"), wave.replace("\"beelden\"", "\"rekker\":4,\"beelden\""))) assertNull(bad, Motion.of(bad))
+    }
+
+    @Test
+    fun lucht() {
+        val hours = (0..23).map { "2027-01-04T%02d:00".format(it) }
+        fun read(ozone: (Int) -> Any, dust: (Int) -> Any = { 8 }, index: (Int) -> Any = { 30 }, day: LocalDate = monday): Air? {
+            fun a(f: (Int) -> Any) = JSONArray(hours.indices.map(f))
+            return Air.read(JSONObject().put("hourly", JSONObject().put("time", JSONArray(hours)).put("ozone", a(ozone)).put("pm2_5", a(dust)).put("european_aqi", a(index))), day)
+        }
+        assertEquals(Air("vrij goed", emptyList()), read({ 60 }))
+        assertEquals("goed", read({ 60 }, index = { 19 })!!.label)
+        assertEquals("slecht", read({ 60 }, index = { if (it == 15) 79 else 10 })!!.label)
+        // 's Nachts telt niet.
+        assertEquals(Air("vrij goed", emptyList()), read({ if (it == 3) 200 else 60 }, { if (it == 23) 90 else 8 }, { if (it == 2) 90 else 30 }))
+        assertEquals(listOf("Veel ozon tussen 13 en 18 uur. Loop liever 's ochtends"), read({ if (it in 13..17) 155 else 90 })!!.warnings)
+        assertEquals(listOf("Zeer veel ozon tussen 11 en 22 uur. Loop liever 's ochtends"), read({ if (it >= 11) 191 else 90 })!!.warnings)
+        assertEquals(listOf("Veel ozon de hele dag. Loop rustig en kort"), read({ 150 })!!.warnings)
+        assertEquals(listOf("Veel fijn stof tussen 7 en 10 uur. Loop liever op een ander uur"), read({ 60 }, { if (it < 10) 35 else 20 })!!.warnings)
+        assertEquals(listOf("Veel fijn stof de hele dag. Loop rustig en kort, of verzet je loop"), read({ 60 }, { 50 })!!.warnings)
+        // Een dag die nog niet of maar half bekend is, is niet "goed".
+        assertNull(read({ if (it > 13) JSONObject.NULL else 60 }))
+        assertNull(read({ 60 }, day = monday.plusDays(1)))
+        assertTrue(Air.url(50.8796, 4.7009).contains("latitude=50.9&longitude=4.7&"))
+    }
+
+    @Test
+    fun verkeerLangsDeLus() {
+        fun mix(noise: Double, busy: Double, built: Double = 0.5) = Mix(0.0, 0.0, 0.0, 0.0, busy, built, 0.0, noise)
+        assertEquals(Traffic.LITTLE, Traffic.of(mix(0.05, 0.02)))
+        assertEquals(Traffic.SOME, Traffic.of(mix(0.17, 0.0)))
+        assertEquals(Traffic.MUCH, Traffic.of(mix(0.1, 0.4)))
+        // Zonder kaart van de omgeving weten we enkel iets als de weg zelf druk is.
+        assertNull(Traffic.of(mix(0.0, 0.0, 0.0)))
+        assertEquals(Traffic.MUCH, Traffic.of(mix(0.0, 0.4, 0.0)))
     }
 
     @Test

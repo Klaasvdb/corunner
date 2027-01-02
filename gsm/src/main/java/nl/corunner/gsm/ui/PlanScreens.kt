@@ -69,6 +69,7 @@ import nl.corunner.gsm.LoopTask
 import nl.corunner.gsm.PlanData
 import nl.corunner.gsm.phone
 import nl.corunner.plan.Aim
+import nl.corunner.plan.Air
 import nl.corunner.plan.Alerts
 import nl.corunner.plan.ClimbGoal
 import nl.corunner.plan.Coach
@@ -341,6 +342,7 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
     val route = choice?.let { c -> routes?.firstOrNull { it.id == c.route } }
     val soon = s.date in today..today.plusDays(7) && run == null
     val weather by produceState<Weather?>(null, s.date, route?.id, starts) { value = if (soon) context.phone.placeFor(s.id)?.let { Forecast.on(s.date, it.first, it.second) } else null }
+    val air by produceState<Air?>(null, s.date, route?.id, starts) { value = if (soon) context.phone.placeFor(s.id)?.let { Forecast.air(s.date, it.first, it.second) } else null }
     fun change(edit: (PlanData) -> PlanData) = context.phone.scope.launch { context.phone.change(edit) }
     Page(s.title, back) { p ->
         Column(Modifier.padding(p).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp).padding(bottom = 24.dp)) {
@@ -368,12 +370,14 @@ fun SessionScreen(id: String, back: () -> Unit, openRoute: (String) -> Unit, ope
                 Feel(data.verdicts[run.startEpochMs] ?: Verdict(run.feeling, run.pain)) { v -> change { it.copy(verdicts = it.verdicts + (run.startEpochMs to v)) } }
             }
             if (soon) {
-                Title("Weer")
+                Title("Weer en lucht")
                 val w = weather
+                val a = air
                 if (w != null) {
                     Text("${w.low} tot ${w.high} °C, ${w.rain}% kans op regen")
-                    w.warnings.forEach { Text("$it.", color = MaterialTheme.colorScheme.error) }
-                    Soft("Voorspelling van Open-Meteo.com (CC BY 4.0)")
+                    Text(if (a != null) "Luchtkwaliteit: ${a.label}" else "Luchtkwaliteit: nog niet bekend")
+                    (w.warnings + a?.warnings.orEmpty()).forEach { Text("$it.", color = MaterialTheme.colorScheme.error) }
+                    Soft("Voorspelling van Open-Meteo.com (CC BY 4.0), lucht met gegevens van Copernicus Atmosphere Monitoring Service")
                 } else Soft(if (starts.isEmpty() && route == null) "Bewaar op de kaart een vertrekpunt, dan zie je hier het weer." else "Nog geen voorspelling.")
             }
             if (run == null && s.date >= today) {

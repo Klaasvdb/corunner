@@ -6,12 +6,12 @@ import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.temporal.TemporalAdjusters
 
-/** Een oefening: hoeveel ([dose], bv. "3 × 12 per been"), waar je op let ([how]) en hoe je ze later zwaarder maakt ([harder]). */
-data class Exercise(val name: String, val dose: String = "", val how: String = "", val harder: String = "") {
-    fun toJson(): JSONObject = JSONObject().put("naam", name).put("hoeveel", dose).put("hoe", how).put("zwaarder", harder)
+/** Een oefening: hoeveel ([dose], bv. "3 × 12 per been"), waar je op let ([how]) en hoe je ze later zwaarder maakt ([harder]). [motion]: het bewegende figuurtje erbij, als JSON voor [Motion]. */
+data class Exercise(val name: String, val dose: String = "", val how: String = "", val harder: String = "", val motion: String? = null) {
+    fun toJson(): JSONObject = JSONObject().put("naam", name).put("hoeveel", dose).put("hoe", how).put("zwaarder", harder).also { o -> motion?.let { o.put("beeld", JSONObject(it)) } }
 
     companion object {
-        fun fromJson(o: JSONObject) = Exercise(o.getString("naam"), o.optString("hoeveel"), o.optString("hoe"), o.optString("zwaarder"))
+        fun fromJson(o: JSONObject) = Exercise(o.getString("naam"), o.optString("hoeveel"), o.optString("hoe"), o.optString("zwaarder"), o.optJSONObject("beeld")?.toString())
     }
 }
 

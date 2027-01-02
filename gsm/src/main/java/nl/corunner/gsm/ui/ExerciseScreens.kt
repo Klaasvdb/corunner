@@ -34,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import nl.corunner.gsm.phone
 import nl.corunner.plan.Exercise
+import nl.corunner.plan.Motion
 import nl.corunner.plan.Routine
 import java.time.LocalDate
 
@@ -75,6 +76,8 @@ fun ExercisesScreen(back: () -> Unit) {
                                 Text(e.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                                 Text("Wijzig", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
                             }
+                            val motion = remember(e.motion) { Motion.of(e.motion) }
+                            motion?.let { MotionView(it, e.name, did || e.name in ticked, Modifier.padding(vertical = 8.dp)) }
                             if (e.dose.isNotBlank()) Text(e.dose, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.primary)
                             if (e.how.isNotBlank()) Text(e.how, Modifier.padding(top = 4.dp), style = MaterialTheme.typography.bodyMedium)
                             if (e.harder.isNotBlank()) Soft("Zwaarder: ${e.harder}", Modifier.padding(top = 4.dp))
@@ -112,7 +115,7 @@ private fun Edit(old: Exercise?, close: () -> Unit, wipe: () -> Unit, save: (Exe
     var harder by rememberSaveable { mutableStateOf(old?.harder.orEmpty()) }
     AlertDialog(close, {
         TextButton({
-            save(Exercise(name.trim(), dose.trim(), how.trim(), harder.trim()))
+            save(Exercise(name.trim(), dose.trim(), how.trim(), harder.trim(), old?.motion))
             close()
         }, enabled = name.isNotBlank()) { Text("Bewaar") }
     }, dismissButton = {
